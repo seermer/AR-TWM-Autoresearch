@@ -2,7 +2,7 @@
 
 METRICS = {
     "frame_aesthetics": ("quality", "how good single frames look: composition, color, light"),
-    "frame_clarity": ("quality", "frames free of blur, noise and compression artifacts"),
+    "frame_clarity": ("quality", "frames free of blur, noise, and compression artifacts"),
     "flicker_free": ("quality", "no flicker between neighboring frames"),
     "motion_amount": ("quality", "how much the video moves; a near-static video scores low"),
     "smooth_motion": ("quality", "motion that is smooth from frame to frame"),

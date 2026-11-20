@@ -91,13 +91,13 @@ def test_chat_completions_rejects_video_content_parts(make, content):
 
 
 def test_chat_completions_rejects_images(make):
-    """Images reach the model only through the ask tool, which caps them."""
+    """Images reach a model only through batched_ask, which caps them."""
     client, caller, _, seen = make()
     body = {"model": "gpt-x", "messages": [{"role": "user", "content": [
         {"type": "text", "text": "look"},
         {"type": "image_url", "image_url": {"url": "data:image/jpeg;base64,AAAA"}}]}]}
     r = _post(client, caller.token, body, path="/v1/chat/completions")
-    assert r.status_code == 400 and "ask kernel tool" in r.json()["error"]["message"]
+    assert r.status_code == 400 and "batched_ask kernel tool" in r.json()["error"]["message"]
     assert seen == []
 
 
@@ -119,7 +119,7 @@ def test_responses_rejects_images(make):
     body = {"model": "gpt-x", "input": [{"type": "message", "role": "user", "content": [
         {"type": "input_image", "image_url": "data:image/jpeg;base64,AAAA"}]}]}
     r = _post(client, caller.token, body)
-    assert r.status_code == 400 and "ask kernel tool" in r.json()["error"]["message"]
+    assert r.status_code == 400 and "batched_ask kernel tool" in r.json()["error"]["message"]
     assert seen == []
 
 

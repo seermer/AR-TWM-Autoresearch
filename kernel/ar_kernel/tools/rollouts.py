@@ -13,7 +13,7 @@ from PIL import Image
 from .. import fs, subproc, telemetry
 from ..archive.db import open_db
 from ..archive.nodes import NodeStore
-from ..data.annotation import ACTIONS, FPS, PERSPECTIVES, SWITCH
+from ..data.annotation import ACTIONS, FPS, PERSPECTIVES, SWITCH, sentence
 from ..data.ingest import SIZE
 from ..data.probe import aspect_ok, probe_video
 from ..subproc import free_port
@@ -90,13 +90,13 @@ def case_json(index: int, item: dict, image_rel: str, mask_rel: str | None) -> d
     for turn, t in enumerate(item["turns"], 1):
         interactions.append({"type": "navigation", "action": t["action"], "turn": turn})
         if t.get("event"):
-            interactions.append({"type": "event_edit", "action": t["event"], "turn": turn})
+            interactions.append({"type": "event_edit", "action": sentence(t["event"]), "turn": turn})
         if previous and t["perspective"] != previous:
             interactions.append({"type": "perspective_switch", "action": SWITCH_CODE[t["perspective"]],
                                  "prompt": SWITCH[t["perspective"]], "turn": turn})
         previous = t["perspective"]
-    return {"id": str(index), "seed": item["seed"], "environment_prompt": item["scene_prompt"],
-            "character_prompt": item.get("character_prompt", ""),
+    return {"id": str(index), "seed": item["seed"], "environment_prompt": sentence(item["scene_prompt"]),
+            "character_prompt": sentence(item["character_prompt"]) if item.get("character_prompt", "").strip() else "",
             "perspective_prompt": "",          # camera text: the render removes it before the model sees the prompt
             "settings": {"perspective": item["turns"][0]["perspective"], "subject": {"type": "unknown", "desc": ""},
                          "tracking_object": None, "initial_image": image_rel, "subject_mask": mask_rel},
@@ -175,17 +175,17 @@ class AlayaWorldBackend(GpuJob):
         "fine-tune. "
         "Render clips with AlayaWorld itself: the released model that every node fine-tunes, or with `node` a "
         "scored node's fine-tune. A GPU job: returns {job_id} at once; collect with job_wait. Each item is a "
-        "first frame, the scene and subject text, a seed and a list of turns. The first frame, and a subject mask, "
+        "first frame, the scene and subject text, a seed, and a list of turns. The first frame, and a subject mask, "
         "must be exactly {size}: it is used as it is. A turn lasts 4 seconds. It has a navigation action, "
         "a perspective, and may have one event: one sentence about something that happens during the turn. "
-        "The kernel writes each turn's text from the scene, the subject and the turn's event, and adds its own "
+        "The kernel writes each turn's text from the scene, the subject, and the turn's event, and adds its own "
         "sentence on a perspective change and on every third-person turn. "
         "The camera keeps the first turn's mode for the whole clip. "
         "Actions steer translation reliably, rotation (turns, orbits) only weakly; an event may show up "
-        "early, late, weakly or not at all. Each result item gives a `candidate`: `video` ({size}, 24 fps), "
+        "early, late, weakly, or not at all. Each result item gives a `candidate`: `video` ({size}, 24 fps), "
         "`annotation` (a file: your scene and subject text and the turns, each with the time it starts in the "
-        "clip) and `derived_from`. It has no pose: run annotate_camera on candidate.video, then data_ingest the "
-        "video, the annotation and that pose. Use locate_events to find each event's span in the clip. Metadata, "
+        "clip), and `derived_from`. It has no pose: run annotate_camera on candidate.video, then data_ingest the "
+        "video, the annotation, and that pose. Use locate_events to find each event's span in the clip. Metadata, "
         "not labels: `commanded_camera` (npz of the camera path the actions commanded, one pose per frame; not "
         "what the video shows) and `actions`. "
         "At most {max_turns} turns per item.")
@@ -317,8 +317,8 @@ class Wan22Backend(GpuJob):
             "for the whole job). Item: {'prompt': str, 'image'?: first frame under /workspace (any "
             "size; center-cropped and resized to 1280x704), 'seed': "
             "int}. Each result item gives a `candidate`: `video` (a 1248x704 (~16:9), 24 fps mp4 "
-            "center-cropped from Wan's 1280x704), the `prompt` used and `derived_from`. To ingest it, bring "
-            "the clip to 960x544, run annotate_camera on the result and write its annotation (knowledge file "
+            "center-cropped from Wan's 1280x704), the `prompt` used, and `derived_from`. To ingest it, bring "
+            "the clip to 960x544, run annotate_camera on the result, and write its annotation (knowledge file "
             "data_formats). Wan often ignores camera instructions like 'camera steady'. Batch many prompts "
             "per call.")
 
@@ -379,8 +379,8 @@ class Ltx25Backend(GpuJob):
             "keyframe at frame 0 is the first frame and one at -1 the last; any frame in between also works. A "
             "keyframe image must be exactly the job's width x height: it is used as it is. "
             "Each result item gives a `candidate`: "
-            "`video` (a 24 fps, 16:9, silent mp4), the `prompt` used and `derived_from`. To ingest it, bring "
-            "the clip to 960x544, run annotate_camera on the result and write its annotation (knowledge file "
+            "`video` (a 24 fps, 16:9, silent mp4), the `prompt` used, and `derived_from`. To ingest it, bring "
+            "the clip to 960x544, run annotate_camera on the result, and write its annotation (knowledge file "
             "data_formats). LTX often ignores camera instructions like 'camera steady'. Batch many prompts "
             "per call.")
 

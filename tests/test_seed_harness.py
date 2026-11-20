@@ -503,10 +503,10 @@ def test_kernel_tools_run_in_parallel_and_leave_out_snapshot():
     from types import SimpleNamespace
     from agent.tools import kernel_tools
     specs = [SimpleNamespace(name=n, description=n, input_schema={"type": "object", "properties": {}})
-             for n in ("data_query", "snapshot", "ask")]
+             for n in ("data_query", "snapshot", "batched_ask")]
 
     class Session:
         async def list_tools(self):
             return SimpleNamespace(tools=specs)
     tools = asyncio.run(kernel_tools(Session()))
-    assert [t.name for t in tools] == ["data_query", "ask"] and all(t.metadata == {"parallel": True} for t in tools)
+    assert [t.name for t in tools] == ["data_query", "batched_ask"] and all(t.metadata == {"parallel": True} for t in tools)

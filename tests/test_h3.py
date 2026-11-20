@@ -282,7 +282,7 @@ def test_h3_finished_candidate_passes_the_real_ingestor(tmp_path):
     assert r.accepted, r.reasons                    # the planned turns are long enough to be trained on
     caption = json.loads(ing.blobs.path(ing.clips.get(r.clip_id)["caption_digest"], "caption").read_text())
     assert [s["time_range_s"] for s in caption["segments"]] == [[0.0, 81 / 24], [81 / 24, 162 / 24], [162 / 24, 243 / 24]]
-    assert caption["segments"][1]["prompt"] == f"{SCENE} A white dog runs out of a doorway."
+    assert caption["segments"][1]["prompt"] == f"{SCENE}. A white dog runs out of a doorway."
 
 
 def test_descriptions_make_h3_the_default_rollout_tool(tmp_path):

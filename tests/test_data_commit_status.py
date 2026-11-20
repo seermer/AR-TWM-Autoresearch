@@ -50,7 +50,7 @@ def env(tmp_path):
 
 def test_a_clip_is_new_unless_an_accepted_commit_holds_it(env):
     _, _, commit, conn = env
-    commit(["kept_here"], attempt=1, status="accepted")                 # an earlier subphase's kept commit
+    commit(["kept_here"], attempt=1, status="accepted")                 # an earlier phase's kept commit
     commit(["kept_elsewhere"], node="n0", status="accepted")            # another node's
     commit(["obsolete_elsewhere"], node="n0", status="obsolete")
     commit(["failed"], attempt=1, status="failed")
@@ -147,9 +147,9 @@ def test_only_data_commit_states_the_limit():
     tools = {t.name: t for t in asyncio.run(mcp.list_tools())}
     assert tools["data_commit"].description == (
         "Create an immutable data commit: the tentative whole training set of this node. It holds the datasets of the "
-        "commits in `include` plus the ones in `datasets`. Every node's improve_recipe phase runs in subphases. When a "
-        "subphase ends, the data commit of the snapshot its result names is kept, and the subphase's other data commits "
-        "can no longer be used. A data commit may hold at most 3 new clips: clips that no kept data commit holds. "
+        "commits in `include` plus the ones in `datasets`. A node's improve_recipe phase can run more than once. When one "
+        "ends, the data commit of the snapshot its result names is kept, and a later data commit can include it. The "
+        "phase's other data commits can no longer be used; their clips stay in the pool. A data commit may hold at most 3 new clips: clips that no kept data commit holds. "
         "Returns the commit id, each dataset's weight and clip counts, and `new_clips`: how many of its clips are new.")
     assert "parent" not in tools["data_commit"].input_schema["properties"]
     assert tools["data_commit"].input_schema["properties"]["include"]["description"].startswith(

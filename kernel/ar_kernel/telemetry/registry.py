@@ -120,7 +120,7 @@ ALERTS = {
 
 
 def entry(table: dict, name) -> tuple | None:
-    """`name`'s entry: its own, or its family's ("tool.*" for "tool.ask")."""
+    """`name`'s entry: its own, or its family's ("tool.*" for "tool.batched_ask")."""
     return table.get(name) or table.get(f"{str(name).split('.', 1)[0]}.*")
 
 

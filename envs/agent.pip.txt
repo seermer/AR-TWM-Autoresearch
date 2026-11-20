@@ -16,6 +16,7 @@ cryptography==50.0.2
 cuda-bindings==13.3.1
 cuda-pathfinder==1.6.0
 cuda-toolkit==13.0.3.0
+ddgs==9.16.1
 distro==1.9.0
 dnspython==2.8.0
 executing==2.2.1
@@ -86,6 +87,7 @@ parso==0.8.7
 pathspec==1.1.1
 pexpect==4.9.0
 pillow==12.3.0
+primp==2.0.1
 prompt_toolkit==3.0.53
 psutil==7.2.2
 ptyprocess==0.7.0

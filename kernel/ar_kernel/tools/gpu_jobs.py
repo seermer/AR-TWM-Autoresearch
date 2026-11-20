@@ -600,8 +600,9 @@ def register_gpu_tools(mcp, kit, q) -> None:
 
 
 def build_gpu_backends(cfg, run_dir: Path, gpus: list[int], registry) -> list:
-    """Build caption/location backends and each enabled annotation, image, or generator backend."""
+    """Build caption/location/question backends and each enabled annotation, image, or generator backend."""
     from .annotate import AnnotateBackend          # imports this module
+    from .batched_ask import BatchedAskBackend
     from .captioner import CaptionBackend
     from .h3 import H3Backend
     from .images import ImageBackend
@@ -612,7 +613,8 @@ def build_gpu_backends(cfg, run_dir: Path, gpus: list[int], registry) -> list:
         block = cfg.get(f"generators.{name}") or {}
         return bool(block.get("enabled"))
 
-    enabled = [(True, CaptionBackend), (True, LocateEventsBackend), (cfg.get("annotate.enabled"), AnnotateBackend),
+    enabled = [(True, CaptionBackend), (True, LocateEventsBackend), (True, BatchedAskBackend),
+               (cfg.get("annotate.enabled"), AnnotateBackend),
                (cfg.get("images.enabled"), ImageBackend), (generator_on("alayaworld"), AlayaWorldBackend),
                (generator_on("wan22"), Wan22Backend), (generator_on("ltx25"), Ltx25Backend),
                (generator_on("h3"), H3Backend)]

@@ -491,8 +491,8 @@ class Loop:
 
     # -- steps 5-7 ---------------------------------------------------------------------------
     def _recipe(self, child: str, parent: dict, code: str, start: int = 1, resolved: Path | None = None):
-        """improve_recipe attempts from `start` until one trains: an attempt that continues ends a subphase, and
-        the next attempt is the next subphase. `resolved`: attempt `start`'s recipe is already recorded (a resumed
+        """improve_recipe attempts from `start` until one trains: an attempt that continues ends one run of the
+        phase, and the next attempt runs it again. `resolved`: attempt `start`'s recipe is already recorded (a resumed
         node starts at its training)."""
         if resolved is not None:
             return self._train(child, start, resolved)
@@ -543,7 +543,7 @@ class Loop:
                 k += 1
             else:
                 return self._train(child, k, resolved)
-        with transaction(self.ctx.conn):                  # the continued subphases' commits and clips
+        with transaction(self.ctx.conn):                  # the continued attempts' commits and clips
             self._commits.fail(child)
             ClipStore(self.ctx.conn).hide(child, f"fail{k - 1}")
         cause = {key: v for key, v in failure.items() if key != "process"}

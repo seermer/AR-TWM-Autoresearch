@@ -18,7 +18,7 @@ from langchain_core.tools import StructuredTool, ToolException
 from pydantic import BaseModel, Field
 
 from .briefing import (coder_context, data_engineer_context, edit_planner_context, edit_reviewer_context,
-                       recipe_planner_context, recipe_reviewer_context)
+                       recipe_planner_context, recipe_reviewer_context, researcher_context)
 from .entry import AGENT_ROOT, BRIEF_CHARS, COMPACT_AT, CONTEXT_WINDOW, MAX_ROUNDS, MODEL, WORKSPACE
 from .harness import CONTINUATION, Guard, bind, remove_tree, run_loop, summarize
 from .tools import kernel_tools, local_tools, result_text
@@ -30,8 +30,7 @@ PLAN_FIELD_CHARS = 4000                       # chars per plan field
 REMIND = ("Your last message made no tool call, which ends your turn. Keep working with the tools; when the "
           "work is done, call {tool}. Nothing is recorded unless you call {tool}.")
 REMINDERS = 4
-READ_ONLY_KERNEL_TOOLS = {"hf_search", "hf_list_files", "data_query", "data_fetch", "ask", "read_knowledge"}
-EDIT_KERNEL_TOOLS = {"ask", "read_knowledge"}
+EDIT_KERNEL_TOOLS = {"batched_ask", "job_status", "job_wait", "job_cancel", "read_knowledge"}
 
 COMPONENTS = {
     "tools": "agent/tools.py -- the agent's own tools and the adapter for kernel tools",
@@ -59,7 +58,7 @@ class Role:
     _ids = itertools.count(1)
 
     def __init__(self, name: str, context, tools: list, submit: str, schema: type[BaseModel], check=None, *,
-                 owns: str | None = None, papers: bool = False, guard: Guard | None = None,
+                 owns: str | None = None, guard: Guard | None = None,
                  compact_on_delegation: bool = False) -> None:
         """`compact_on_delegation` summarizes this role before handing control to another."""
         self.name, self.context_fn, self.submit, self.guard = name, context, submit, guard
@@ -78,7 +77,7 @@ class Role:
             self.value = value
             return json.dumps({"submitted": value}, ensure_ascii=False)
 
-        self.tools = [*tools, *local_tools(owns or str(self.scratch), papers),
+        self.tools = [*tools, *local_tools(owns or str(self.scratch)),
                       StructuredTool(name=submit, description=schema.__doc__ or submit, args_schema=schema,
                                      coroutine=accept, return_direct=True)]
         self.model = chat_model(MODEL, role=name)
@@ -142,50 +141,100 @@ class Review(BaseModel):
                                                     "which ones decide the verdict; what you checked")
 
 
-def delegate(builder: Role, reviewer, schema: type[BaseModel], handbacks: list, describe,
-             described: list = (), *, caller) -> StructuredTool:
-    """Build, review, and hand back; resolve the calling role when invoked."""
+class ReviewRequest(BaseModel):
+    """Have a new reviewer check a snapshot handed back in this conversation. Returns its verdict and findings."""
+    snapshot_id: str = Field(min_length=1, description="the id of the snapshot to review")
+    focus: str = plan_text("optional", "what the review should look at first", default="")
+
+
+class Question(BaseModel):
+    """Ask the researcher a question. It gathers the evidence itself and returns its findings, the evidence for them, and what is still open. It keeps its conversation across questions."""
+    question: str = plan_text("a short paragraph", "what you want to know, and what you already know about it",
+                              min_length=1)
+
+
+class Research(BaseModel):
+    """Submit your answer to the planner."""
+    findings: str = Field(min_length=1, description="the answer, most important first, each finding with how sure it is")
+    evidence: str = Field(min_length=1, description="where each finding shows: file, command and output, clip, or source")
+    open: str = Field("", description="what you could not settle, and what would settle it")
+
+
+def agent_tool(name: str, schema: type[BaseModel], run, *, caller, check=lambda arguments: None) -> StructuredTool:
+    """A tool that hands control to another role: `run(arguments)` runs it and returns what the caller gets back.
+    `caller` resolves the calling role when the tool is invoked. A call `check` refuses does not count."""
     calls = 0
 
     async def call(**kwargs) -> str:
         nonlocal calls
         if calls >= MAX_ROUNDS:
-            raise ToolException(f"No calls left: {builder.name} was called {MAX_ROUNDS} times in this conversation. "
-                                "Finish with submit_result.")
+            raise ToolException(f"No calls left: {name} was called {MAX_ROUNDS} times in this conversation.")
+        arguments = schema.model_validate(kwargs)
+        check(arguments)
         calls += 1
-        plan = schema.model_validate(kwargs)
         await caller().handoff()
-        briefing = f"<plan>\n{plan.model_dump_json(indent=1)}\n</plan>"
-        built = await builder.run(briefing if calls == 1 else f"The planner revised the plan.\n\n{briefing}")
-        await builder.handoff()
-        review_role = reviewer()
-        try:
-            review = await review_role.run(describe(briefing, built))
-            await review_role.handoff()
-        finally:
-            review_role.close()
-        handback = {"snapshot_id": built["snapshot_id"], "report": built["report"], "review": review}
-        handbacks.append({**handback, "submission": built})
-        return json.dumps(handback, indent=1, ensure_ascii=False)
+        return json.dumps(await run(arguments), indent=1, ensure_ascii=False)
 
-    tools = ", ".join(t.name for t in builder.tools if t.name != builder.submit)
-    description = f"{schema.__doc__} Its tools: {tools}"
-    if described:
-        description += (f"\n\nThe {builder.name} tools you cannot call yourself:\n"
-                        + "\n".join(f"- {t.name}: {t.description}" for t in described))
-    return StructuredTool(name=builder.name, description=description, args_schema=schema,
-                          coroutine=call, metadata={"ends_batch": True})
+    return StructuredTool(name=name, description=schema.__doc__, args_schema=schema, coroutine=call,
+                          metadata={"ends_batch": True})
+
+
+def build(builder: Role, handbacks: list):
+    """Run the builder on a plan and keep what it hands back, with the plan."""
+    async def run(plan: BaseModel) -> dict:
+        briefing = f"<plan>\n{plan.model_dump_json(indent=1)}\n</plan>"
+        built = await builder.run(f"The planner revised the plan.\n\n{briefing}" if builder.messages else briefing)
+        await builder.handoff()
+        handbacks.append({"plan": briefing, **built})
+        return {"snapshot_id": built["snapshot_id"], "report": built["report"]}
+    return run
+
+
+def handed_back(handbacks: list):
+    """The handback a review request names; refuses a snapshot not handed back in this conversation."""
+    def check(request: ReviewRequest) -> dict:
+        handback = next((h for h in handbacks if h["snapshot_id"] == request.snapshot_id), None)
+        if handback is None:
+            ids = ", ".join(h["snapshot_id"] for h in handbacks) or "none yet"
+            raise ToolException(f"{request.snapshot_id} is not a snapshot handed back in this conversation. The "
+                                f"ones you can have reviewed: {ids}.")
+        return handback
+    return check
+
+
+def review(reviewer, handbacks: list, describe):
+    """Run a new reviewer on a snapshot handed back in this conversation."""
+    async def run(request: ReviewRequest) -> dict:
+        handback = handed_back(handbacks)(request)
+        focus = f"\n\n<focus>\n{request.focus}\n</focus>" if request.focus else ""
+        briefing = await describe(handback) + focus
+        role = reviewer()
+        try:
+            found = await role.run(briefing)
+            await role.handoff()
+            return found
+        finally:
+            role.close()
+    return run
+
+
+def research(researcher: Role):
+    """Run the researcher on a question."""
+    async def run(asked: Question) -> dict:
+        found = await researcher.run(asked.question)
+        await researcher.handoff()
+        return found
+    return run
 
 
 def result_check(handbacks: list, needs_result: bool):
     async def check(value: dict) -> None:
         needs = needs_result and value["train"]
-        valid = [h for h in handbacks if not needs or h["submission"].get("data_commit")]
-        if not any(h["snapshot_id"] == value["snapshot_id"] for h in valid):
-            ids = "; ".join(f"{h['snapshot_id']} ({h['review']['verdict']})" for h in valid) or "none yet"
+        valid = [h["snapshot_id"] for h in handbacks if not needs or h.get("data_commit")]
+        if value["snapshot_id"] not in valid:
             raise ToolException(f"{value['snapshot_id']} is not a snapshot handed back in this conversation"
                                 f"{' with a data commit and a recipe' if needs else ''}. The ones you can "
-                                f"accept: {ids}.")
+                                f"accept: {', '.join(valid) or 'none yet'}.")
     return check
 
 
@@ -194,7 +243,7 @@ class EditSubmit(EditResult):
 
 
 class RecipeSubmit(RecipeResult):
-    """End this subphase with a snapshot handed back in it: train it, which needs one with a data commit and a recipe, or continue this node's work in a new subphase."""
+    """End this phase with a snapshot handed back in it: train it, which needs one with a data commit and a recipe, or have the improve_recipe phase run again for more data."""
 
 
 async def snapshot(session, args: dict) -> str:
@@ -204,7 +253,7 @@ async def snapshot(session, args: dict) -> str:
 # ---- improve_recipe ----
 
 class DataPlan(BaseModel):
-    """Brief the data engineer."""
+    """Brief the data engineer. It builds what the plan says and returns the snapshot id of its work and its report. It keeps its conversation across calls."""
     hypothesis: str = plan_text("one or two sentences", "the one data idea this node tests, and what in "
                                 "earlier nodes suggests it", min_length=1)
     expected_change: str = plan_text("a sentence", "which metrics or groups should move, and in which direction",
@@ -229,11 +278,11 @@ def typed(recipe: dict, rules: dict) -> dict:
 
 
 def recipe_roles(ctx: RecipeContext | None, session, ktools: list) -> tuple:
-    """(planner, engineer, reviewer factory)."""
+    """(planner, the roles that keep their conversation, reviewer factory)."""
     async def built(value: dict) -> dict:
         given = [value[k] is not None for k in ("data_commit", "recipe", "rationale")]
         if any(given) and not all(given):
-            raise ToolException("Give data_commit, recipe and rationale together, or none of them.")
+            raise ToolException("Give data_commit, recipe, and rationale together, or none of them.")
         if not any(given):
             return {"snapshot_id": await snapshot(session, {})}
         recipe = typed(value["recipe"], ctx.tunable_rules)
@@ -244,31 +293,35 @@ def recipe_roles(ctx: RecipeContext | None, session, ktools: list) -> tuple:
         return {"recipe": recipe, "snapshot_id": await snapshot(session, {
             "data_commit": value["data_commit"], "recipe": recipe, "rationale": value["rationale"]})}
 
-    def describe(briefing: str, b: dict) -> str:
-        shown = {k: b[k] for k in ("snapshot_id", "data_commit", "recipe", "rationale")}
-        return (f"{briefing}\n\n<report>\n{b['report']}\n</report>\n\n"
+    async def describe(h: dict) -> str:
+        shown = {k: h[k] for k in ("snapshot_id", "data_commit", "recipe", "rationale")}
+        return (f"{h['plan']}\n\n<report>\n{h['report']}\n</report>\n\n"
                 f"<snapshot>\n{json.dumps(shown, indent=1, ensure_ascii=False)}\n</snapshot>")
 
-    read_only = [t for t in ktools if t.name in READ_ONLY_KERNEL_TOOLS]
-    others = [t for t in ktools if t.name not in READ_ONLY_KERNEL_TOOLS]
     handbacks: list = []
+    caller = lambda: planner
     engineer = Role("data_engineer", lambda s: data_engineer_context(ctx, s), ktools, "submit_data_engineer",
-                    DataHandback, built, owns=WORKSPACE, papers=True, compact_on_delegation=True)
-    reviewer = lambda: Role("recipe_reviewer", lambda s: recipe_reviewer_context(ctx, s), read_only, "submit_review",
+                    DataHandback, built, owns=WORKSPACE, compact_on_delegation=True)
+    reviewer = lambda: Role("recipe_reviewer", lambda s: recipe_reviewer_context(ctx, s), ktools, "submit_review",
                             Review)
+    researcher = Role("researcher", lambda s: researcher_context(ctx, s), ktools, "submit_research", Research,
+                      compact_on_delegation=True)
     planner = Role("recipe_planner", lambda s: recipe_planner_context(ctx, s),
-                   [delegate(engineer, reviewer, DataPlan, handbacks, describe, others, caller=lambda: planner), *read_only], "submit_result",
-                   RecipeSubmit, result_check(handbacks, needs_result=True), papers=True)
-    return planner, engineer, reviewer
+                   [agent_tool("data_engineer", DataPlan, build(engineer, handbacks), caller=caller),
+                    agent_tool("recipe_reviewer", ReviewRequest, review(reviewer, handbacks, describe), caller=caller,
+                              check=handed_back(handbacks)),
+                    agent_tool("researcher", Question, research(researcher), caller=caller), *ktools],
+                   "submit_result", RecipeSubmit, result_check(handbacks, needs_result=True))
+    return planner, [engineer, researcher], reviewer
 
 
 async def run_task(ctx: RecipeContext) -> RecipeResult:
     async with mcp_session() as session:
         ktools = await kernel_tools(session)
-        planner, engineer, reviewer = recipe_roles(ctx, session, ktools)
+        planner, kept, reviewer = recipe_roles(ctx, session, ktools)
         try:
             if ctx.dry_run:
-                for role in (planner, engineer, reviewer()):
+                for role in (planner, *kept, reviewer()):
                     role.context_fn(str(role.scratch))
                 commit = json.loads(result_text(await session.call_tool(
                     "data_commit", {"datasets": {}, "message": "dry run"})))["commit_id"]
@@ -283,9 +336,9 @@ async def run_task(ctx: RecipeContext) -> RecipeResult:
 # ---- edit_self ----
 
 class EditPlan(BaseModel):
-    """Brief the coder."""
+    """Brief the coder. It changes /agent as the plan says and returns the snapshot id of its work and its report. It keeps its conversation across calls."""
     problem: str = plan_text("one or two sentences", "where the agent system made its roles waste effort, lack a "
-                             "capability or lose information", min_length=1)
+                             "capability, or lose information", min_length=1)
     evidence: str = plan_text("a short paragraph", "where it shows: nodes, transcript files, process lines",
                               min_length=1)
     mechanism: str = plan_text("a short paragraph", "what should change in the agent system and in which "
@@ -341,43 +394,50 @@ SELF_TEST = StructuredTool.from_function(coroutine=_self_test, name="self_test",
 
 
 def edit_roles(ctx: EditContext | None, session, ktools: list, guard: Guard | None) -> tuple:
-    """(planner, coder, reviewer factory)."""
+    """(planner, the roles that keep their conversation, reviewer factory)."""
     async def built(value: dict) -> dict:
         errors = await asyncio.to_thread(selftest, AGENT_ROOT)
         if errors:
             raise ToolException("The self-test failed. Fix these first:\n" + "\n".join(errors))
         return {"snapshot_id": await snapshot(session, {})}
 
-    def describe(briefing: str, b: dict) -> str:
-        return (f"{briefing}\n\n<report>\n{b['report']}\n</report>\n\n"
-                f"<snapshot>\n{b['snapshot_id']}: /agent as the coder handed it back\n</snapshot>")
+    async def describe(h: dict) -> str:
+        code = json.loads(result_text(await session.call_tool("snapshot_code", {"snapshot_id": h["snapshot_id"]})))
+        return (f"{h['plan']}\n\n<report>\n{h['report']}\n</report>\n\n"
+                f"<snapshot>\n{h['snapshot_id']}: its code, as the coder handed it back, is in {code['path']}\n"
+                "</snapshot>")
 
     kernel = [t for t in ktools if t.name in EDIT_KERNEL_TOOLS]
+    tools = [*kernel, SELF_TEST]
     handbacks: list = []
-    coder = Role("coder", lambda s: coder_context(ctx, COMPONENTS, s), [*kernel, SELF_TEST], "submit_coder",
+    caller = lambda: planner
+    coder = Role("coder", lambda s: coder_context(ctx, COMPONENTS, s), tools, "submit_coder",
                  CodeHandback, built, owns=AGENT_ROOT, guard=guard, compact_on_delegation=True)
-    reviewer = lambda: Role("edit_reviewer", lambda s: edit_reviewer_context(ctx, COMPONENTS, s),
-                            [*kernel, SELF_TEST], "submit_review", Review, guard=guard)
+    reviewer = lambda: Role("edit_reviewer", lambda s: edit_reviewer_context(ctx, COMPONENTS, s), kernel,
+                            "submit_review", Review, guard=guard)
     planner = Role("edit_planner", lambda s: edit_planner_context(ctx, COMPONENTS, s),
-                   [delegate(coder, reviewer, EditPlan, handbacks, describe, caller=lambda: planner), *kernel], "submit_result",
-                   EditSubmit, result_check(handbacks, needs_result=False), papers=True, guard=guard)
-    return planner, coder, reviewer
+                   [agent_tool("coder", EditPlan, build(coder, handbacks), caller=caller),
+                    agent_tool("edit_reviewer", ReviewRequest, review(reviewer, handbacks, describe), caller=caller,
+                              check=handed_back(handbacks)),
+                    *tools],
+                   "submit_result", EditSubmit, result_check(handbacks, needs_result=False), guard=guard)
+    return planner, [coder], reviewer
 
 
 async def run_meta(ctx: EditContext) -> EditResult:
     async with mcp_session() as session:
         guard = Guard(AGENT_ROOT, "coder", GUARD_DIR)
-        planner, coder, reviewer = edit_roles(ctx, session, await kernel_tools(session), guard)
+        planner, kept, reviewer = edit_roles(ctx, session, await kernel_tools(session), guard)
         try:
             if ctx.dry_run:
-                for role in (planner, coder, reviewer()):
+                for role in (planner, *kept, reviewer()):
                     role.context_fn(str(role.scratch))
                 return EditResult(snapshot_id=await snapshot(session, {}),
                                   summary=f"dry run: roles and contexts built, model said {await ping()!r}")
             return EditResult(**await planner.run("Find the problem, have the coder fix it, and submit the result."))
         finally:
-            planner.close()
-            coder.close()
+            for role in (planner, *kept):
+                role.close()
             guard.remove()
 
 

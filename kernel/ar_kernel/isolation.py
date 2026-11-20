@@ -152,7 +152,7 @@ def censor_request(body: dict, names: list[str]) -> dict:
 
 def audit(conn, node: str, phase: str | None = None, attempt: int | None = None) -> list[str]:
     """Collect gateway audit hits from model outputs, reasoning, and tool arguments for a node or attempt.
-    Ask responses are excluded."""
+    A kernel tool's own calls are excluded."""
     hits: set[str] = set()
     for call in calls(conn, node):
         if call["tool"] is None and (phase is None or (call["phase"], call["attempt"]) == (phase, attempt)):

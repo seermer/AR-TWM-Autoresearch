@@ -2,6 +2,7 @@
 from conftest import client_dir, git_file
 import asyncio
 import json
+from pathlib import Path
 
 import pytest
 from fastapi import FastAPI
@@ -13,7 +14,7 @@ from ar_kernel.tools import snapshot
 from ar_kernel.tools.context import TokenRegistry
 from ar_kernel.tools.server import ToolError, ToolKit, build_tool_app, new_mcp
 from ar_kernel.tools.snapshot import SnapshotStore, register_snapshot_tool
-from ar_kernel.vcs.agents_repo import AgentsRepo
+from ar_kernel.vcs.agents_repo import AgentsRepo, CheckoutError
 
 KNOWN = "dc1"
 
@@ -45,12 +46,12 @@ def live(tmp_path):
     services.stop()
 
 
-def _call(services, caller, args):
+def _call(services, caller, args, tool="snapshot"):
     from ar_contract.client import mcp_session
 
     async def go():
         async with mcp_session(client_dir(services), caller.token) as session:
-            return await session.call_tool("snapshot", args)
+            return await session.call_tool(tool, args)
     result = asyncio.run(go())
     return result.is_error, result.content[0].text
 
@@ -64,6 +65,34 @@ def test_an_edit_snapshot_commits_the_tree_under_an_attempt_ref(live):
     assert snapshot.edit_snapshot(repo, "n1", "edit_self", 2, sha) == sha
     assert snapshot.edit_snapshot(repo, "n1", "edit_self", 1, sha) is None
     assert [(r["kind"], r["name"]) for r in activity(open_db(run), "n1")] == [("snapshot", sha), ("tool", "snapshot")]
+
+
+def test_snapshot_code_copies_a_snapshots_code_into_a_new_folder_at_each_call(live):
+    services, _, _, edit, recipe, agent, _ = live
+    (agent / "agent" / "entry.py").write_text("v2\n")
+    sha = json.loads(_call(services, edit, {})[1])["snapshot_id"]
+    (agent / "agent" / "entry.py").write_text("v3\n")                  # /agent moves on; the snapshot does not
+    paths = [json.loads(_call(services, edit, {"snapshot_id": sha}, "snapshot_code")[1])["path"] for _ in range(2)]
+    assert paths[0] != paths[1] and all(p.startswith("/workspace/staging/snapshots/") for p in paths)
+    for p in paths:          # the staging folder of this caller is tmp_path
+        assert (agent.parent / Path(p).relative_to("/workspace/staging") / "agent" / "entry.py").read_text() == "v2\n"
+    error, text = _call(services, edit, {"snapshot_id": "abc"}, "snapshot_code")
+    assert error and "abc is not a snapshot of this phase" in text
+    error, text = _call(services, recipe, {"snapshot_id": sha}, "snapshot_code")
+    assert error and "snapshot_code is for edit_self" in text
+
+
+def test_a_snapshot_code_checkout_that_fails_leaves_no_folder(live, monkeypatch):
+    services, repo, _, edit, _, agent, _ = live
+    sha = json.loads(_call(services, edit, {})[1])["snapshot_id"]
+
+    def broken(commit, dest):
+        dest.mkdir(parents=True)
+        (dest / "half").write_text("x")
+        raise CheckoutError("cannot check out")
+    monkeypatch.setattr(repo, "checkout", broken)
+    error, text = _call(services, edit, {"snapshot_id": sha}, "snapshot_code")
+    assert error and "cannot check out" in text and list((agent.parent / "snapshots").iterdir()) == []
 
 
 def test_an_edit_snapshot_takes_no_arguments(live):

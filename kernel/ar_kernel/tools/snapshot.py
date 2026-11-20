@@ -13,13 +13,19 @@ from pydantic import Field
 
 from .. import fs
 from ..archive.activity import add_activity
+from ..vcs.agents_repo import CheckoutError
+from .context import to_container
 from .server import ToolError
 
 DESCRIPTION = ("Store the work as it is now as an immutable snapshot and return its id. A result names "
                "the snapshot it hands back by this id (snapshot_id); later changes cannot alter a snapshot. In "
                "edit_self it takes no arguments and records the /agent tree. In improve_recipe it takes "
-               "data_commit, recipe and rationale, all three or none; with none, the snapshot records that there "
+               "data_commit, recipe, and rationale, all three or none; with none, the snapshot records that there "
                "is no result.")
+
+CODE_DESCRIPTION = ("edit_self: copy the code of a snapshot of this phase into a new folder and return its path. "
+                    "Every call makes a new folder, so nothing in it is shared or overwritten. The folder is not "
+                    "/agent: a change made there is in no snapshot.")
 
 
 def folder(run_dir: Path, node: str, phase: str, attempt: int) -> Path:
@@ -78,7 +84,7 @@ class SnapshotStore:
             self.repo.set_ref(ref_prefix(caller.node, caller.phase, caller.attempt) + sha, sha, push=False)
             return {"snapshot_id": sha}
         if any(given) and not all(given):
-            raise ToolError("give data_commit, recipe and rationale together, or none of them")
+            raise ToolError("give data_commit, recipe, and rationale together, or none of them")
         if all(given):
             self.usable(data_commit)
             try:
@@ -94,6 +100,21 @@ class SnapshotStore:
         fs.mkdir(path)
         fs.write_text(path / f"{snapshot_id}.json", json.dumps(body, indent=1))
         return {"snapshot_id": snapshot_id}
+
+    def code(self, caller, snapshot_id: str) -> dict:
+        """A new folder with the code of an edit_self snapshot of the caller's attempt."""
+        if caller.agent_host is None:
+            raise ToolError("snapshot_code is for edit_self: a snapshot of this phase holds no code")
+        commit = edit_snapshot(self.repo, caller.node, caller.phase, caller.attempt, snapshot_id)
+        if commit is None:
+            raise ToolError(f"{snapshot_id} is not a snapshot of this phase: give an id the snapshot tool returned")
+        dest = Path(caller.staging_host) / "snapshots" / f"{commit[:12]}-{uuid.uuid4().hex[:8]}"
+        try:
+            self.repo.checkout(commit, dest)
+        except CheckoutError as exc:
+            fs.rmtree(dest)
+            raise ToolError(str(exc)) from exc
+        return {"path": to_container(caller, dest)}
 
 
 def register_snapshot_tool(mcp, kit, store: SnapshotStore) -> None:
@@ -113,3 +134,10 @@ def register_snapshot_tool(mcp, kit, store: SnapshotStore) -> None:
                          kind="snapshot", name=out["snapshot_id"])
             return out
         return await kit.call(ctx, "snapshot", args, take)
+
+    @mcp.tool(name="snapshot_code", description=CODE_DESCRIPTION)
+    async def snapshot_code(
+            ctx: Context,
+            snapshot_id: Annotated[str, Field(description="the id the snapshot tool returned")]) -> dict:
+        return await kit.call(ctx, "snapshot_code", {"snapshot_id": snapshot_id},
+                              lambda caller: store.code(caller, snapshot_id))

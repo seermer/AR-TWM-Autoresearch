@@ -289,6 +289,15 @@ def test_third_person_turns_end_with_the_perspective_sentence():
         "A park. The view switches back to first-person, returning to the character's own eyes."]
 
 
+def test_each_written_text_ends_as_a_sentence_in_the_training_text():
+    turns = [{"start_s": 0.0, "event": "A dog walks in", "perspective": FP},
+             {"start_s": 4.0, "event": 'A man shouts "stop!"', "perspective": FP}]
+    caption = caption_file({"scene_prompt": "A park at dusk", "character_prompt": "A man in a coat,", "turns": turns}, 8.0)
+    assert caption["caption"] == "A park at dusk. A man in a coat."
+    assert [s["prompt"] for s in caption["segments"]] == [
+        "A park at dusk. A man in a coat. A dog walks in.", 'A park at dusk. A man in a coat. A man shouts "stop!"']
+
+
 @pytest.mark.parametrize("annotation,message", [
     ("not json", "not valid JSON"),
     ({"turns": [{"start_s": 0}]}, "scene_prompt is required"),

@@ -628,7 +628,7 @@ def test_rerunning_an_attempt_clears_its_snapshots(env):
 
 
 @pytest.mark.parametrize("snap", [{}, {"data_commit": "dc1", "recipe": {"lr": 0.1}, "rationale": "why"}])
-def test_a_continue_result_names_any_snapshot_of_this_subphase(env, snap):
+def test_a_continue_result_names_any_snapshot_of_this_phase(env, snap):
     make, conn, root, _ = env
     _data_commit(conn)
     runner = FakeRunner({"ok": True, "result": {"summary": "half done", "train": False}}, snap=snap)
@@ -678,18 +678,18 @@ def test_a_result_whose_data_commit_holds_too_many_new_clips_fails(env, train):
     assert not out.ok and "3 new clips, more than the 2 a data commit may hold" in out.error
 
 
-def test_a_continue_result_naming_no_snapshot_of_this_subphase_fails(env):
+def test_a_continue_result_naming_no_snapshot_of_this_phase_fails(env):
     make, conn, root, _ = env
     runner = FakeRunner({"ok": True, "result": {"snapshot_id": "f" * 32, "summary": "s", "train": False}})
     out = run_improve_recipe(make(runner), conn=conn, node="n1", parent_id="root", agent_commit=root, attempt=1)
     assert not out.ok and "not a snapshot of n1" in out.error
 
 
-def test_earlier_subphases_are_mounted_and_in_the_context_and_failed_ones_are_not(env):
+def test_earlier_phases_are_mounted_and_in_the_context_and_failed_ones_are_not(env):
     make, conn, root, _ = env
     nodes = NodeStore(conn)
     for k, outcome in ((1, "continued"), (2, "failed"), (3, "continued")):
-        runner = FakeRunner({"ok": True, "result": {"summary": f"subphase {k}", "train": False}}, snap={})
+        runner = FakeRunner({"ok": True, "result": {"summary": f"phase {k}", "train": False}}, snap={})
         out = run_improve_recipe(make(runner), conn=conn, node="n1", parent_id="root", agent_commit=root, attempt=k)
         nodes.add_attempt("n1", "improve_recipe", k, outcome,
                           {"snapshot_id": out.result["snapshot_id"], "summary": out.result["summary"]})
@@ -697,42 +697,42 @@ def test_earlier_subphases_are_mounted_and_in_the_context_and_failed_ones_are_no
     penv = make(runner)
     run_improve_recipe(penv, conn=conn, node="n1", parent_id="root", agent_commit=root, attempt=4)
     call = runner.calls[0]
-    assert call["mounts"].subphases == [attempt_dirs(penv.run_dir, "n1", "improve_recipe", k)["workspace"] for k in (1, 3)]
+    assert call["mounts"].earlier == [attempt_dirs(penv.run_dir, "n1", "improve_recipe", k)["workspace"] for k in (1, 3)]
     assert "AR_ATTEMPT" not in call["env"]
     ctx = json.loads((call["mounts"].context / "context.json").read_text())
-    assert [(p["path"], p["summary"], p["snapshot"]) for p in ctx["earlier_subphases"]] == [
-        ("/earlier/1", "subphase 1", None), ("/earlier/2", "subphase 3", None)]
+    assert [(p["path"], p["summary"], p["snapshot"]) for p in ctx["earlier_phases"]] == [
+        ("/earlier/1", "phase 1", None), ("/earlier/2", "phase 3", None)]
     assert ctx["new_clips_per_commit"] == CFG.get("improve_recipe.new_clips_per_commit")
 
 
-def test_a_subphase_run_again_after_cleanup_gets_the_same_context_and_mounts(env):
+def test_a_phase_run_again_after_cleanup_gets_the_same_context_and_mounts(env):
     from ar_kernel.archive.clips import ClipStore
     make, conn, root, _ = env
-    runner = FakeRunner({"ok": True, "result": {"summary": "subphase 1", "train": False}}, snap={})
+    runner = FakeRunner({"ok": True, "result": {"summary": "phase 1", "train": False}}, snap={})
     out = run_improve_recipe(make(runner), conn=conn, node="n1", parent_id="root", agent_commit=root, attempt=1)
     NodeStore(conn).add_attempt("n1", "improve_recipe", 1, "continued",
-                                {"snapshot_id": out.result["snapshot_id"], "summary": "subphase 1"})
+                                {"snapshot_id": out.result["snapshot_id"], "summary": "phase 1"})
 
-    def subphase_2():
+    def phase_2():
         runner = FakeRunner({"ok": False, "error": "x"}, exit_code=1)
         run_improve_recipe(make(runner), conn=conn, node="n1", parent_id="root", agent_commit=root, attempt=2)
         call = runner.calls[0]
-        return call["mounts"].subphases, json.loads((call["mounts"].context / "context.json").read_text())
-    fresh = subphase_2()
+        return call["mounts"].earlier, json.loads((call["mounts"].context / "context.json").read_text())
+    fresh = phase_2()
     ClipStore(conn).add({"clip_id": "half", "video_digest": "v", "caption_digest": "c", "annotation_digest": "a",
                          "pose_digest": "p", "metadata": {}, "warnings": [], "derived_from": {"kind": "model", "name": "x"},
                          "ingested_by": "n1", "attempt": 2})
-    assert subphase_2()[1]["clip_pool_size"] == fresh[1]["clip_pool_size"] + 1
-    ClipStore(conn).remove_ingested("n1", 2)                  # what the loop's cleanup of subphase 2 does to the pool
-    assert subphase_2() == fresh
+    assert phase_2()[1]["clip_pool_size"] == fresh[1]["clip_pool_size"] + 1
+    ClipStore(conn).remove_ingested("n1", 2)                  # what the loop's cleanup of phase 2 does to the pool
+    assert phase_2() == fresh
 
 
-def test_the_smoke_context_holds_an_earlier_subphase(env):
+def test_the_smoke_context_holds_an_earlier_phase(env):
     from ar_kernel.agent_phase import smoke_contexts
     make, conn, _, _ = env
     ctx = smoke_contexts(make(FakeRunner({})), conn=conn, node="n1", parent_id="root")["improve_recipe"]
-    subphases = ctx["earlier_subphases"]
-    assert [p["path"] for p in subphases] == ["/earlier/1"] and subphases[0]["snapshot"]["rationale"] == "dry run"
+    phases = ctx["earlier_phases"]
+    assert [p["path"] for p in phases] == ["/earlier/1"] and phases[0]["snapshot"]["rationale"] == "dry run"
 
 
 def test_a_phase_records_its_start_hand_over_close_and_result(env, tmp_path):

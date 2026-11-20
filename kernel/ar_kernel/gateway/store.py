@@ -105,7 +105,7 @@ class CallStore:
         return uuid.uuid4().hex, 0, None, "new"
 
     def begin(self, caller, endpoint: str, body: dict, tool: str | None = None, role: str | None = None) -> dict:
-        """`tool`: the kernel tool making the call (ask), else None. `role`: the X-AR-Role header."""
+        """`tool`: a kernel tool making the call itself, else None. `role`: the X-AR-Role header."""
         with self._lock:
             conv, turn, parent, how = self._link(caller, endpoint, body)
             transcript = None

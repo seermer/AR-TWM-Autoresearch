@@ -34,7 +34,7 @@ class RecipeContext(_Ctx):
     n_gpus: int = 4
     tools: list[str] = Field(default_factory=list)   # enabled kernel tool names
     new_clips_per_commit: int = 100                  # new clips a data commit may hold
-    earlier_subphases: list[dict[str, Any]] = Field(default_factory=list)   # this node's finished subphases, oldest first
+    earlier_phases: list[dict[str, Any]] = Field(default_factory=list)   # this node's finished improve_recipe phases, oldest first
 
 
 SUMMARY_CHARS = 4000
@@ -52,8 +52,9 @@ class EditResult(_Result):
 
 
 class RecipeResult(_Result):
-    train: bool = Field(description="true: the node trains this snapshot, which needs a data commit and a recipe; "
-                                    "false: the node does not train yet and the work goes on with this summary")
+    train: bool = Field(description="true: the data is enough for training, and the node trains this snapshot, "
+                                    "which needs a data commit and a recipe; false: the node needs more data, and "
+                                    "the improve_recipe phase runs again with this summary")
     summary: str = Field(min_length=1, max_length=SUMMARY_CHARS,
                          description="when training: everything this node tested and built, the change it was "
                                      "expected to cause, and why this snapshot; stored with the node and shown to later "

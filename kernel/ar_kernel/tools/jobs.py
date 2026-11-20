@@ -68,8 +68,11 @@ def job_dir(run_dir: Path, job: Job) -> Path:
 
 
 def _rows(result: dict) -> list[dict]:
-    return result["items"] if isinstance(result.get("items"), list) else \
-        [{"path": path, **row} for path, row in (result.get("clips") or {}).items()]
+    if isinstance(result.get("items"), list):
+        return result["items"]
+    if isinstance(result.get("answers"), list):
+        return [{"index": n, **row} for n, row in enumerate(result["answers"])]
+    return [{"path": path, **row} for path, row in (result.get("clips") or {}).items()]
 
 
 def summarize(result: dict) -> dict:

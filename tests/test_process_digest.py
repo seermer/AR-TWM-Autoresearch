@@ -75,9 +75,9 @@ def test_conversations_are_in_start_order_past_99(tmp_path):
         "09-unlabeled.jsonl", "10-unlabeled.jsonl", "100-unlabeled.jsonl"]
 
 
-def test_ask_calls_are_not_conversations(tmp_path):
+def test_a_kernel_tools_own_calls_are_not_conversations(tmp_path):
     _call(tmp_path, "c", 0, phase="improve_recipe", transcript="transcripts/improve_recipe-1/01-unlabeled.jsonl")
-    _call(tmp_path, "a", 0, phase="improve_recipe", tool="ask")
+    _call(tmp_path, "a", 0, phase="improve_recipe", tool="a_tool")
     [phase] = process_digest(open_db(tmp_path), "n1")["phases"]
     assert [c["transcript"] for c in phase["conversations"]] == ["transcripts/improve_recipe-1/01-unlabeled.jsonl"]
 

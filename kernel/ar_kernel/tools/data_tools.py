@@ -320,7 +320,7 @@ Candidates = Annotated[list[dict[str, Any]] | str, items_schema("the clips to in
     "pose": {"type": "string", "description": f"the pose npz with cam_c2w, as annotate_camera writes it: {_STAGED}"},
     "derived_from": {"type": "object", "description": "what the clip was made from, for a person to read",
                      "properties": {"kind": {"type": "string", "enum": list(DERIVED_KINDS)},
-                                    "name": {"type": "string", "description": "the model, the dataset or the "
+                                    "name": {"type": "string", "description": "the model, the dataset, or the "
                                                                               "method, by name"}},
                      "required": ["kind", "name"]}},
     ["video", "annotation", "pose", "derived_from"])]
@@ -332,7 +332,7 @@ def register_data_tools(mcp, kit, tools: DataTools) -> None:
     new = ", and `new_clips`: how many of its clips are new" if cap is not None else ""
 
     @mcp.tool(name="video_probe", description="Frame count, fps, coded size, rotation, pixel "
-              "aspect and display aspect of a video under /workspace.")
+              "aspect, and display aspect of a video under /workspace.")
     async def video_probe(path: Annotated[str, Field(description="a video file under /workspace (a relative path "
                                                              "resolves against /workspace)")],
                           ctx: Context) -> dict:
@@ -343,14 +343,14 @@ def register_data_tools(mcp, kit, tools: DataTools) -> None:
               "leaves yours where it is. Send every candidate in one call. Returns how many were accepted "
               "and rejected, the rejection reasons and warnings with counts, and `result_file`: a JSON array "
               "under /workspace/staging/results/ with, per candidate, index, video, accepted, clip_id, "
-              "warnings and reasons. Take the clip ids from that file with a script. Read the reasons and change "
+              "warnings, and reasons. Take the clip ids from that file with a script. Read the reasons and change "
               "the candidate; a clip the kernel excludes cannot be made acceptable.")
     async def data_ingest(candidates: Candidates, ctx: Context) -> dict:
         return await kit.call(ctx, "data_ingest", {"candidates": candidates},
                               lambda c: tools.ingest(c, candidates))
 
     @mcp.tool(name="data_query", description="Search the clip pool of the whole run. Every argument narrows the "
-              "result; with none, all clips are listed. Each clip has what it was derived from, its metadata "
+              "result; with none, all clips are listed. Each clip has what it was derived from, its metadata, "
               "and the scores of the nodes that trained on it. The reply holds `total`, the first "
               f"{SHOWN} clips, and `result_file`: a JSON file with every match.")
     async def data_query(
@@ -365,8 +365,8 @@ def register_data_tools(mcp, kit, tools: DataTools) -> None:
     @mcp.tool(name="data_fetch", description="Copy the files of clips in the pool to /workspace/staging/pool_clips/, "
               "to look at them: any clip data_query lists, also one that no data commit holds. Each clip gives "
               "videos/<clip_id>.mp4, annotations/<clip_id>.json (the annotation it was ingested with), "
-              "captions/<clip_id>.json (the training text made from it, one prompt per turn) and "
-              "poses/<clip_id>.npz. Returns the folder, the number of clips copied and "
+              "captions/<clip_id>.json (the training text made from it, one prompt per turn), and "
+              "poses/<clip_id>.npz. Returns the folder, the number of clips copied, and "
               "the ids that are not in the pool.")
     async def data_fetch(
             clip_ids: Annotated[list[str] | str, Field(description=f"the clips to copy: a list of clip ids, {FROM_FILE}")],
@@ -374,9 +374,10 @@ def register_data_tools(mcp, kit, tools: DataTools) -> None:
         return await kit.call(ctx, "data_fetch", {"clip_ids": clip_ids}, lambda c: tools.fetch(c, clip_ids))
 
     @mcp.tool(name="data_commit", description="Create an immutable data commit: the tentative whole training set of "
-              "this node. It holds the datasets of the commits in `include` plus the ones in `datasets`. Every node's "
-              "improve_recipe phase runs in subphases. When a subphase ends, the data commit of the snapshot its "
-              f"result names is kept, and the subphase's other data commits can no longer be used.{limit} Returns the "
+              "this node. It holds the datasets of the commits in `include` plus the ones in `datasets`. A node's "
+              "improve_recipe phase can run more than once. When one ends, the data commit of the snapshot its "
+              "result names is kept, and a later data commit can include it. The phase's other data commits can no "
+              f"longer be used; their clips stay in the pool.{limit} Returns the "
               f"commit id, each dataset's weight and clip counts{new}.")
     async def data_commit(
             datasets: Annotated[dict[str, Dataset], Field(description="{name: {weight, clips}}. "
@@ -387,7 +388,7 @@ def register_data_tools(mcp, kit, tools: DataTools) -> None:
             include: Annotated[list[str] | None, Field(description="kept data commits of earlier nodes (the parent's, or "
                                "any other finished node's) or data commits of this node that can still be used, whose "
                                "datasets this commit "
-                               "takes over as they are: name, weight and clips. A dataset in `datasets` with the same "
+                               "takes over as they are: name, weight, and clips. A dataset in `datasets` with the same "
                                "name replaces the inherited one whole; "
                                "to stop training on one, pass it with weight 0")] = None) -> dict:
         return await kit.call(ctx, "data_commit",

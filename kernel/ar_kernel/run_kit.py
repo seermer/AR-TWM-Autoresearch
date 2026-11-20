@@ -21,7 +21,7 @@ from .isolation import censor_names, host_roots
 from .monitor import Monitor
 from .services import RunServices, socket_dir_for
 from .telemetry import env_secrets
-from .tools.ask import Ask, register_ask_tool
+from .tools.batched_ask import register_batched_ask_tool
 from .tools.captioner import register_caption_tool
 from .tools.locate_events import register_locate_tool
 from .tools.context import TokenRegistry
@@ -123,11 +123,11 @@ def build_run_kit(cfg, run_dir: Path, gpus: list[int], environ, repo) -> RunKit:
     register_gpu_tools(mcp, kit, queue)
     register_caption_tool(mcp, kit, queue)
     register_locate_tool(mcp, kit, queue)
+    register_batched_ask_tool(mcp, kit, queue)
     register_knowledge_tool(mcp, kit)
     store = CallStore(run_dir, env_secrets(cfg.dotenv_files, environ), cfg.get("isolation.audit_patterns") or [])
     upstream = Upstream.from_env(environ, timeout_s=float(cfg.get("gateway.upstream_timeout_s")),
                                  wait_s=float(cfg.get("gateway.upstream_wait_s")))
-    register_ask_tool(mcp, kit, Ask(cfg, upstream, store, budget, model))
     gateway = create_gateway_app(
         registry=registry, store=store,
         allowed_models=set(cfg.get("gateway.model_allowlist") or []) | {model},

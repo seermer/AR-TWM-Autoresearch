@@ -114,7 +114,8 @@ def build_tool_app(mcp: MCPServer):
     )
 
 
-EDIT_SELF_TOOLS = {"ask", "read_knowledge", "snapshot"}
+EDIT_SELF_TOOLS = {"batched_ask", "job_status", "job_wait", "job_cancel", "read_knowledge", "snapshot",
+                   "snapshot_code"}
 
 
 class ToolHealth:

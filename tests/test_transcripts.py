@@ -58,9 +58,9 @@ def test_a_compacted_conversation_continues_in_the_next_file_and_an_unlabeled_on
     assert list(_files(tmp_path)) == ["01-unlabeled.jsonl", "02-unlabeled.jsonl", "03-coder.jsonl"]
 
 
-def test_ask_calls_and_the_kernels_smoke_runs_write_no_transcript(tmp_path):
+def test_a_kernel_tools_own_calls_and_the_kernels_smoke_runs_write_no_transcript(tmp_path):
     _, store, caller = _setup(tmp_path)
-    _call(store, caller, [{"role": "user", "content": "how many cars?"}], "42", tool="ask")
+    _call(store, caller, [{"role": "user", "content": "how many cars?"}], "42", tool="a_tool")
     _, smoke_store, smoke = _setup(tmp_path, phase="contract")
     _call(smoke_store, smoke, [{"role": "user", "content": "ping"}], "ok")
     assert not (tmp_path / "nodes").exists()

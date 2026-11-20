@@ -308,7 +308,7 @@ def test_build_gpu_backends_returns_exactly_the_enabled_backends_plus_the_captio
     from ar_kernel.tools.gpu_jobs import build_gpu_backends
     names = [b.name for b in build_gpu_backends(toggled_cfg(**kw), tmp_path / "run", [0, 1, 2, 3],
                                                 TokenRegistry())]
-    assert sorted(names) == sorted(expected | {"caption_videos", "locate_events"})     # always present
+    assert sorted(names) == sorted(expected | {"caption_videos", "locate_events", "batched_ask"})     # always present
 
 
 def test_the_default_config_has_wan_off_and_ltx_on(tmp_path):

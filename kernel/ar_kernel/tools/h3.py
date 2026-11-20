@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 
 from .. import fs, subproc
-from ..data.annotation import FIRST_TURN_FRAMES, FPS, SWITCH
+from ..data.annotation import FIRST_TURN_FRAMES, FPS, SWITCH, sentence
 from ..data.probe import probe_video
 from ..faults import KernelFault
 from .gpu_jobs import IMAGE_EXTS, GpuJob
@@ -110,28 +110,19 @@ def turn_starts(frames: int, n_turns: int) -> list[int]:
     return [round(frames * k / n_turns) for k in range(n_turns)]
 
 
-def _line(text: str) -> str:
-    return " ".join(text.split())
-
-
-def _sentence(text: str) -> str:
-    text = _line(text).rstrip(",;: ")
-    return text if text.rstrip("\"')”’").endswith((".", "!", "?", "。", "！", "？", "…")) else text + "."
-
-
 def build_prompt(item: dict, starts: list[int]) -> str:
     """The item as one continuous shot in MiniMax's base prompt format (alignment line, three fields)."""
     turns = item["turns"]
     game = bool(item.get("image")) and all(t["perspective"] == "first_person" and t["action"] in GAME_FP
                                            for t in turns)
-    scene = [_sentence(item["scene_prompt"]),
-             *([_sentence(item["character_prompt"])] if item.get("character_prompt", "").strip() else [])]
+    scene = [sentence(item["scene_prompt"]),
+             *([sentence(item["character_prompt"])] if item.get("character_prompt", "").strip() else [])]
     head = [GAME_STYLE, *scene, GAME_VIEW, GAME_SHOT] if game else [*scene, VIEW[turns[0]["perspective"]], NO_CUTS]
     body = " ".join(["[Shot 1]", *head])
     previous = None
     for turn, start in zip(turns, starts):
         perspective = turn["perspective"]
-        event = _sentence(turn["event"]) if turn.get("event") else ""
+        event = sentence(turn["event"]) if turn.get("event") else ""
         if game:
             parts = [GAME_FP[turn["action"]], *([event, GAME_EVENT] if event else [])]
         else:
@@ -159,8 +150,8 @@ class H3Backend(GpuJob):
         self.description = (
             "MiniMax H3 is the most powerful video generation model of the rollout tools: use this tool for a new "
             "training clip unless the clip needs a feature that only another rollout tool has. Render training clips "
-            "with MiniMax H3 from a scene, a subject and a list of turns, as one continuous shot. A GPU job: "
-            "returns {job_id} at once; collect with job_wait. Each item is the scene and subject text, a seed and "
+            "with MiniMax H3 from a scene, a subject, and a list of turns, as one continuous shot. A GPU job: "
+            "returns {job_id} at once; collect with job_wait. Each item is the scene and subject text, a seed, and "
             "a list of turns, and may have `image`, a first frame of exactly "
             f"{SIZE[0]}x{SIZE[1]} (it is used as it is), and `seconds`, the clip's length: "
             f"{MIN_FRAMES / FPS:.1f} to {self.max_frames / FPS:.1f}, default {self.default_frames / FPS:.1f}. The "
@@ -171,8 +162,8 @@ class H3Backend(GpuJob):
             f"turns of equal length, each at least {FIRST_TURN_FRAMES / FPS:.1f} seconds. Start `scene_prompt` with "
             "the visual style, e.g. 'Live-action,'. Sound is not yours to describe. Each result item gives a `candidate`: `video` "
             f"({SIZE[0]}x{SIZE[1]}, 24 fps, silent), `annotation` (a file: your scene and subject text and the "
-            "turns, each with the time it was asked to start) and `derived_from`. It has no pose: run "
-            "annotate_camera on candidate.video, then data_ingest the video, the annotation and that pose. An "
+            "turns, each with the time it was asked to start), and `derived_from`. It has no pose: run "
+            "annotate_camera on candidate.video, then data_ingest the video, the annotation, and that pose. An "
             "event may land a second or more earlier or later than its turn's start, or not appear at all: find "
             "when it happens (locate_events) and set the turn's start in the annotation to match what the clip "
             "shows. Metadata, not labels: `h3_prompt`.")

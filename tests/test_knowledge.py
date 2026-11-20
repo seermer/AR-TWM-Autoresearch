@@ -2,7 +2,6 @@ import asyncio
 import threading
 
 from ar_kernel.contract.verify import _MockCaption, _MockData, _MockHf
-from ar_kernel.tools.ask import MockAsk, register_ask_tool
 from ar_kernel.tools.captioner import register_caption_tool
 from ar_kernel.tools.context import TokenRegistry
 from ar_kernel.tools.data_tools import register_data_tools
@@ -26,7 +25,6 @@ def _tools(tmp_path):
         register_job_tools(mcp, kit, queue)
         queue.register(_MockCaption())
         register_caption_tool(mcp, kit, queue)
-        register_ask_tool(mcp, kit, MockAsk())
         register_knowledge_tool(mcp, kit)
         return {t.name: t for t in asyncio.run(mcp.list_tools())}
     finally:

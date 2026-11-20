@@ -694,14 +694,14 @@ def test_a_quarantined_nodes_clips_leave_the_pool_with_its_failed_attempts(make_
     assert _status(loop, "dc_node0001_2") == "failed"          # trained on, but its clips are hidden
 
 
-# --- improve_recipe in subphases ----------------------------------------------------------------------
+# --- improve_recipe in phases ----------------------------------------------------------------------
 
 
 def _outcomes(loop, node="node0001") -> list[str]:
     return [a["outcome"] for a in NodeStore(loop.ctx.conn).attempts(node, "improve_recipe")]
 
 
-def test_subphases_continue_until_one_trains_and_only_that_one_is_resolved(make_loop):
+def test_phases_continue_until_one_trains_and_only_that_one_is_resolved(make_loop):
     run, make = make_loop
     script = Script(run, recipe=["continue", "continue", True])
     loop = make(script)
@@ -709,11 +709,11 @@ def test_subphases_continue_until_one_trains_and_only_that_one_is_resolved(make_
     assert _outcomes(loop) == ["continued", "continued", "passed"]
     assert [r for r in script.calls if r[0] == "resolve"] == [("resolve", "node0001", "improve_recipe-3")]
     first = NodeStore(loop.ctx.conn).attempts("node0001", "improve_recipe")[0]["detail"]
-    assert first == {"snapshot_id": "1" * 32, "summary": "subphase 1"}
+    assert first == {"snapshot_id": "1" * 32, "summary": "phase 1"}
     assert NodeStore(loop.ctx.conn).get("node0001")["status"] == "scored"
 
 
-def test_a_failed_subphase_hides_only_its_own_clips(make_loop):
+def test_a_failed_phase_hides_only_its_own_clips(make_loop):
     run, make = make_loop
     script = Script(run, recipe=["continue", False, True])
     loop = make(script)
@@ -724,7 +724,7 @@ def test_a_failed_subphase_hides_only_its_own_clips(make_loop):
         "node0001-1": "node0001", "node0001-2": "node0001fail2", "node0001-3": "node0001"}
 
 
-def test_failures_across_subphases_reach_the_retry_cap(make_loop):
+def test_failures_across_phases_reach_the_retry_cap(make_loop):
     run, make = make_loop
     script = Script(run, recipe=["continue", False, "continue", False, False])
     loop = make(script)
@@ -734,7 +734,7 @@ def test_failures_across_subphases_reach_the_retry_cap(make_loop):
     assert n1["status"] == "invalid_recipe" and "no commit" in n1["error"]
 
 
-def test_a_subphase_stopped_by_the_machine_restarts_on_resume_and_loses_only_its_own_clips(make_loop):
+def test_a_phase_stopped_by_the_machine_restarts_on_resume_and_loses_only_its_own_clips(make_loop):
     from ar_kernel.loop import StopRun
     run, make = make_loop
     script = Script(run, recipe=["continue", "continue"])
@@ -742,12 +742,12 @@ def test_a_subphase_stopped_by_the_machine_restarts_on_resume_and_loses_only_its
     _ingesting(script, loop)
     real = loop.phases.improve_recipe
 
-    def stop_in_subphase_3(env, *, node, attempt, **kw):
+    def stop_in_phase_3(env, *, node, attempt, **kw):
         out = real(env, node=node, attempt=attempt, **kw)
         if attempt == 3:
             raise StopRun("the machine went away")
         return out
-    loop.phases.improve_recipe = stop_in_subphase_3
+    loop.phases.improve_recipe = stop_in_phase_3
     assert loop.run() == "the machine went away"
     assert {c["clip_id"] for c in ClipStore(loop.ctx.conn).all()} == {"node0001-1", "node0001-2", "node0001-3"}
     script2 = Script(run)
@@ -763,7 +763,7 @@ def test_a_subphase_stopped_by_the_machine_restarts_on_resume_and_loses_only_its
     assert _outcomes(loop2) == ["continued", "continued", "passed"]
 
 
-def test_a_node_fault_after_training_keeps_every_subphases_clips(make_loop):
+def test_a_node_fault_after_training_keeps_every_phases_clips(make_loop):
     run, make = make_loop
     script = Script(run, recipe=["continue", True], train=[False, False])
     loop = make(script)
@@ -773,7 +773,7 @@ def test_a_node_fault_after_training_keeps_every_subphases_clips(make_loop):
     assert {c["ingested_by"] for c in ClipStore(loop.ctx.conn).all()} == {"node0001"}
 
 
-def test_a_node_out_of_retries_hides_its_continued_subphases_clips_too(make_loop):
+def test_a_node_out_of_retries_hides_its_continued_phases_clips_too(make_loop):
     run, make = make_loop
     script = Script(run, recipe=["continue", False, False, False])
     loop = make(script)
@@ -786,7 +786,7 @@ def test_a_node_out_of_retries_hides_its_continued_subphases_clips_too(make_loop
         "node0001-4": "node0001fail4"}
 
 
-def test_a_stop_in_training_after_a_continued_subphase_trains_that_subphase_again_on_resume(make_loop):
+def test_a_stop_in_training_after_a_continued_phase_trains_that_phase_again_on_resume(make_loop):
     run, make = make_loop
     uploads = []
     script = Script(run, recipe=["continue", True], train=["infra", "infra"])
@@ -826,7 +826,7 @@ def _committing(script, loop):
     loop.phases.improve_recipe = improve_recipe
 
 
-def test_a_subphase_end_keeps_the_named_commit_and_makes_its_other_drafts_obsolete(make_loop):
+def test_a_phase_end_keeps_the_named_commit_and_makes_its_other_drafts_obsolete(make_loop):
     run, make = make_loop
     script = Script(run, recipe=["continue", False, True])
     loop = make(script)
@@ -867,7 +867,7 @@ def test_a_node_out_of_retries_fails_every_commit_it_made(make_loop):
     assert statuses == {"failed"}
 
 
-def test_a_subphase_end_is_recorded_whole_or_not_at_all(make_loop, monkeypatch):
+def test_a_phase_end_is_recorded_whole_or_not_at_all(make_loop, monkeypatch):
     run, make = make_loop
     script = Script(run, recipe=["continue"])
     loop = make(script)
@@ -891,7 +891,7 @@ def _breaking(monkeypatch, cls, name, when=lambda *a, **k: True):
     monkeypatch.setattr(cls, name, broken)
 
 
-def test_a_failed_subphase_is_recorded_whole_or_not_at_all(make_loop, monkeypatch):
+def test_a_failed_phase_is_recorded_whole_or_not_at_all(make_loop, monkeypatch):
     run, make = make_loop
     script = Script(run, recipe=[False])
     loop = make(script)

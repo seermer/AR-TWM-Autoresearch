@@ -31,7 +31,7 @@ class Call:
     latency_s: float | None = None
     role: str | None = None
     done_ts: float | None = None
-    tool: str | None = None                     # the kernel tool that made the call (ask)
+    tool: str | None = None                     # the kernel tool that made the call
     span: str | None = None                     # its llm.request span
 
 

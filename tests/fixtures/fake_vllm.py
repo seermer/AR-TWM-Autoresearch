@@ -10,6 +10,9 @@ without the key gets a 401, as from vLLM.
 A request with a `response_format` is a locate_events frame: the reply is JSON in the asked shape.
 An event whose sentence holds NEVER is not there; any other is happening. A request whose event holds
 BROKEN gets text that is not JSON.
+
+A request with one user message and no system message is a batched_ask query: the reply names the question and
+how many images came with it. A question that holds EMPTY gets no text.
 """
 import argparse
 import json
@@ -65,6 +68,8 @@ class Handler(BaseHTTPRequestHandler):
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         if "response_format" in body:
             return self.locate(body)
+        if len(body["messages"]) == 1:
+            return self.ask(body)
         system, user = body["messages"]
         assert system["role"] == "system" and "video reader" in system["content"]
         video, text = user["content"]
@@ -84,6 +89,17 @@ class Handler(BaseHTTPRequestHandler):
         self.reply(200, {"choices": [{"message": {"role": "assistant", "content": caption,
                                                   "reasoning_content": f"thinking about {len(data)} bytes"}}]})
 
+
+    def ask(self, body):
+        text, *images = body["messages"][0]["content"]
+        assert body["reasoning_effort"] == "low" and "max_tokens" not in body
+        for image in images:
+            path = Path(unquote(urlparse(image["image_url"]["url"]).path)).resolve()
+            if allowed not in path.parents or not path.read_bytes().startswith(b"\xff\xd8"):
+                return self.reply(400, {"error": {"message": f"{path} is not a JPEG under the allowed media path"}})
+        content = "" if "EMPTY" in text["text"] else f"{text['text']} [{len(images)} images]"
+        self.reply(200, {"choices": [{"finish_reason": "stop", "message": {
+            "role": "assistant", "content": content, "reasoning_content": "thought about it"}}]})
 
     def locate(self, body):
         system, user = body["messages"]

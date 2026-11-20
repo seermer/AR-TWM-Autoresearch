@@ -87,10 +87,10 @@ def test_the_audit_reads_everything_the_model_wrote_in_one_attempt(tmp_path):
     assert _audit(tmp_path, "improve_recipe", 2) == []
 
 
-def test_tool_results_and_ask_answers_are_not_audited(tmp_path):
+def test_tool_results_and_a_kernel_tools_own_calls_are_not_audited(tmp_path):
     _reply(tmp_path, {"role": "assistant", "content": "ok"},
            request=[{"role": "tool", "content": "a paper abstract that compares models on WBench"}])
-    _reply(tmp_path, {"role": "assistant", "content": "the WBench logo"}, tool="ask")
+    _reply(tmp_path, {"role": "assistant", "content": "the WBench logo"}, tool="a_tool")
     assert _audit(tmp_path, "improve_recipe", 1) == []
 
 
@@ -160,7 +160,6 @@ def _agent_visible_texts(tmp_path):
     """Everything an agent can read that the kernel or the seed ships: the seed agent, the contract
     package, the knowledge files, and every kernel tool's description and schema."""
     from ar_kernel.contract.verify import _MockData, _MockHf
-    from ar_kernel.tools.ask import MockAsk, register_ask_tool
     from ar_kernel.tools.captioner import register_caption_tool
     from ar_kernel.tools.context import TokenRegistry
     from ar_kernel.tools.data_tools import register_data_tools
@@ -185,7 +184,6 @@ def _agent_visible_texts(tmp_path):
         register_job_tools(mcp, kit, queue)
         register_gpu_tools(mcp, kit, queue)
         register_caption_tool(mcp, kit, queue)
-        register_ask_tool(mcp, kit, MockAsk())
         register_knowledge_tool(mcp, kit)
         for tool in asyncio.run(mcp.list_tools()):
             texts[f"tool {tool.name}"] = f"{tool.description}\n{json.dumps(tool.input_schema)}"

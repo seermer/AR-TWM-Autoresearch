@@ -19,12 +19,18 @@ THIRD_PERSON_VIEW = ("The subject remains centered in the frame, moving and acti
                      "camera's movement while staying in focus.")
 
 
+def sentence(text: str) -> str:
+    """The text on one line, ending as a sentence: a period is added unless it already ends with a stop."""
+    text = " ".join(text.split()).rstrip(",;: ")
+    return text if text.rstrip("\"')”’").endswith((".", "!", "?", "。", "！", "？", "…")) else text + "."
+
+
 def turn_text(scene: str, character: str | None, perspective: str, event: str | None = None,
               switch_to: str | None = None) -> str:
     """One turn's text: scene, subject, the turn's event, the switch sentence, then the third-person sentence."""
-    parts = (scene, character, event, SWITCH[switch_to] if switch_to else None,
-             THIRD_PERSON_VIEW if perspective == "third_person" else None)
-    return " ".join(p.strip() for p in parts if p and p.strip())
+    written = [sentence(p) for p in (scene, character, event) if p and p.strip()]
+    return " ".join([*written, *([SWITCH[switch_to]] if switch_to else []),
+                     *([THIRD_PERSON_VIEW] if perspective == "third_person" else [])])
 
 
 def turn_texts(scene: str, character: str | None, turns: list[dict]) -> list[str]:

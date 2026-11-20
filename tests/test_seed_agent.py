@@ -5,6 +5,7 @@ from conftest import client_dir, git_file
 import asyncio
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -18,6 +19,13 @@ import pytest
 REPO = Path(__file__).resolve().parents[1]
 SEED = REPO / "seed_agent"
 sys.path.insert(0, str(SEED))
+
+
+def asynced(fn):
+    """`fn` as a coroutine function."""
+    async def run(*args):
+        return fn(*args)
+    return run
 
 
 def _data_lineage(depth):
@@ -114,22 +122,28 @@ def test_the_edit_digest_shows_how_runs_went_and_no_score():
     assert "rounds" not in text and "compactions" not in text and "Local tool" not in text
 
 
-def test_the_data_roles_see_the_subphases_and_the_earlier_ones():
-    from agent.briefing import data_engineer_context, recipe_planner_context
-    subphases = [{"path": "/earlier/1", "summary": "built the walking set", "clips_ingested": 40,
-                  "snapshot": {"data_commit": "dc1", "recipe": {"optimizer.lr": 1e-5}, "rationale": "fits"}},
-                 {"path": "/earlier/2", "summary": "checked captions", "clips_ingested": 0, "snapshot": None}]
-    for build in (recipe_planner_context, data_engineer_context):
-        text = build(_recipe_ctx(new_clips_per_commit=100, earlier_subphases=subphases), "/s")
-        assert "- Subphases: this node's work can span several subphases. One ends when the planner submits" in text
-        assert "new clips" not in text and "Data commits:" not in text
-        assert text.index("## This node") < text.index("## Earlier subphases on this node") < text.index("## Folders")
+def test_the_data_roles_see_the_earlier_phases_and_only_the_planner_how_this_one_ends():
+    from agent.briefing import (data_engineer_context, recipe_planner_context, recipe_reviewer_context,
+                                researcher_context)
+    earlier = [{"path": "/earlier/1", "summary": "built the walking set", "clips_ingested": 40,
+                "snapshot": {"data_commit": "dc1", "recipe": {"optimizer.lr": 1e-5}, "rationale": "fits"}},
+               {"path": "/earlier/2", "summary": "checked captions", "clips_ingested": 0, "snapshot": None}]
+    ends = "- This phase ends when you call submit_result. With `train` true, you say the data is enough for training"
+    for build in (recipe_planner_context, data_engineer_context, recipe_reviewer_context, researcher_context):
+        text = build(_recipe_ctx(new_clips_per_commit=100, earlier_phases=earlier, lineage=_data_lineage(2)), "/s")
+        assert (ends in text) == (build is recipe_planner_context)
+        assert "subphase" not in text.lower() and "Data commits:" not in text
+        assert text.index("## This node") < text.index("## Earlier improve_recipe phases of this node") < text.index("## Folders")
         for line in ("### /earlier/1\n- Summary: built the walking set\n- Clips added: 40\n"
                      "- Snapshot: data commit dc1, recipe optimizer.lr 1e-05; rationale: fits",
                      "### /earlier/2\n- Summary: checked captions\n- Clips added: 0\n"
                      "- Snapshot: no data commit or recipe"):
             assert line in text, line
-    assert "## Earlier subphases" not in data_engineer_context(_recipe_ctx(), "/s")
+        assert ("## Lineage" in text) == (build in (recipe_planner_context, researcher_context))
+    planner = recipe_planner_context(_recipe_ctx(), "/s")
+    assert "the next phase can include it and add new clips of its own, up to the full limit." in planner
+    assert "## Earlier improve_recipe phases" not in planner
+    assert "kept with /workspace" in researcher_context(_recipe_ctx(), "/s")
 
 
 def test_builders_and_reviewers_get_what_they_act_on_and_not_the_history():
@@ -266,10 +280,11 @@ def test_a_check_refuses_a_submission_or_adds_to_it(orch):
 class FakeRole:
     def __init__(self, results, log, name="coder"):
         self.results, self.log, self.name, self.closed = results, log, name, False
-        self.tools, self.submit, self.compact_on_delegation = [], f"submit_{name}", False
+        self.tools, self.submit, self.compact_on_delegation, self.messages = [], f"submit_{name}", False, []
 
     async def run(self, briefing):
         self.log.append((self.name, briefing))
+        self.messages.append(briefing)
         result = self.results.pop(0)
         if isinstance(result, Exception):
             raise result
@@ -282,7 +297,7 @@ class FakeRole:
         self.closed = True
 
 
-def test_the_delegate_tool_runs_the_builder_then_a_fresh_reviewer_and_hands_back(orch):
+def test_a_build_hands_back_and_a_review_is_a_separate_call_on_a_snapshot_handed_back(orch):
     o = orch[0]
     from agent.entry import MAX_ROUNDS
     from langchain_core.tools import ToolException
@@ -292,19 +307,49 @@ def test_the_delegate_tool_runs_the_builder_then_a_fresh_reviewer_and_hands_back
     def reviewer():
         reviewers.append(FakeRole([{"verdict": "falls_short", "findings": "f"}], log, "edit_reviewer"))
         return reviewers[-1]
-    tool = o.delegate(builder, reviewer, o.EditPlan, handbacks, lambda briefing, b: f"REVIEW {b['snapshot_id']}", caller=lambda: FakeRole([], []))
+    caller = lambda: FakeRole([], [])
+    build = o.agent_tool("coder", o.EditPlan, o.build(builder, handbacks), caller=caller)
+    review = o.agent_tool("edit_reviewer", o.ReviewRequest,
+                          o.review(reviewer, handbacks, asynced(lambda h: f"REVIEW {h['snapshot_id']} {h['plan'][:6]}")), caller=caller,
+                          check=o.handed_back(handbacks))
     plan = dict(problem="p", evidence="e", mechanism="m", check="c")
-    out = json.loads(asyncio.run(tool.ainvoke(plan)))
-    assert out == {"snapshot_id": "s0", "report": "r0", "review": {"verdict": "falls_short", "findings": "f"}}
-    assert log[0][1].startswith("<plan>\n") and log[1] == ("edit_reviewer", "REVIEW s0") and reviewers[0].closed
-    asyncio.run(tool.ainvoke(plan))
-    assert log[2][1].startswith("The planner revised the plan.\n\n<plan>") and len(reviewers) == 2
-    assert tool.metadata == {"ends_batch": True} and tool.name == "coder"
+    assert json.loads(asyncio.run(build.ainvoke(plan))) == {"snapshot_id": "s0", "report": "r0"}
+    assert log[0][1].startswith("<plan>\n") and reviewers == []                 # no review unless the planner asks
+    with pytest.raises(ToolException, match=r"^s9 is not a snapshot handed back in this conversation\. The ones you "
+                                            r"can have reviewed: s0\.$"):
+        asyncio.run(review.ainvoke({"snapshot_id": "s9"}))
+    asyncio.run(build.ainvoke(plan))
+    assert log[1][1].startswith("The planner revised the plan.\n\n<plan>")
+    out = json.loads(asyncio.run(review.ainvoke({"snapshot_id": "s0", "focus": "the prompts"})))  # not the latest
+    assert out == {"verdict": "falls_short", "findings": "f"}
+    assert log[2] == ("edit_reviewer", "REVIEW s0 <plan>\n\n<focus>\nthe prompts\n</focus>") and reviewers[0].closed
+    asyncio.run(review.ainvoke({"snapshot_id": "s1"}))
+    assert log[3] == ("edit_reviewer", "REVIEW s1 <plan>") and len(reviewers) == 2     # a new reviewer, no focus
+    assert build.metadata == {"ends_batch": True} and build.name == "coder" and build.description == o.EditPlan.__doc__
     for _ in range(MAX_ROUNDS - 2):
-        asyncio.run(tool.ainvoke(plan))
+        asyncio.run(build.ainvoke(plan))
     with pytest.raises(ToolException, match=f"No calls left: coder was called {MAX_ROUNDS} times"):
-        asyncio.run(tool.ainvoke(plan))
+        asyncio.run(build.ainvoke(plan))
+    for _ in range(MAX_ROUNDS - 2):           # each tool has its own calls, and the refused one did not count
+        asyncio.run(review.ainvoke({"snapshot_id": "s3"}))
+    with pytest.raises(ToolException, match=f"No calls left: edit_reviewer was called {MAX_ROUNDS} times"):
+        asyncio.run(review.ainvoke({"snapshot_id": "s3"}))
     assert [h["snapshot_id"] for h in handbacks] == [f"s{i}" for i in range(MAX_ROUNDS)]
+
+
+def test_the_researcher_keeps_its_conversation_across_questions(orch):
+    o, replies, seen = orch
+    replies["researcher"] = [("", [("submit_research", {"findings": "f1", "evidence": "e1"})]), ("SUMMARY", []),
+                             ("", [("submit_research", {"findings": "f2", "evidence": "e2", "open": "o"})]),
+                             ("SUMMARY 2", [])]
+    researcher = o.Role("researcher", lambda scratch: "C", [], "submit_research", o.Research, compact_on_delegation=True)
+    tool = o.agent_tool("researcher", o.Question, o.research(researcher), caller=lambda: FakeRole([], []))
+    assert json.loads(asyncio.run(tool.ainvoke({"question": "why flat?"}))) == {"findings": "f1", "evidence": "e1", "open": ""}
+    assert json.loads(asyncio.run(tool.ainvoke({"question": "and the loss?"})))["open"] == "o"
+    second = seen[2][1]                                        # the summary of the first question, then the second
+    assert [m.type for m in second] == ["system", "human", "human"] and "SUMMARY" in second[1].content
+    assert second[2].content == "and the loss?"
+    researcher.close()
 
 
 def test_a_builder_that_fails_reaches_the_planner_as_an_error_and_uses_a_call(orch):
@@ -312,9 +357,8 @@ def test_a_builder_that_fails_reaches_the_planner_as_an_error_and_uses_a_call(or
     from agent.harness import run_tool
     builder = FakeRole([o.NoSubmission("coder ended its turn without calling submit_coder, after 4 reminders"),
                         {"report": "r", "snapshot_id": "s"}], [])
-    reviewer = lambda: FakeRole([{"verdict": "carries_out_plan", "findings": "f"}], [])
     handbacks = []
-    tool = o.delegate(builder, reviewer, o.EditPlan, handbacks, lambda b, s: "x", caller=lambda: FakeRole([], []))
+    tool = o.agent_tool("coder", o.EditPlan, o.build(builder, handbacks), caller=lambda: FakeRole([], []))
     call = {"name": "coder", "args": dict(problem="p", evidence="e", mechanism="m", check="c"), "id": "c1"}
     message = asyncio.run(run_tool({"coder": tool}, call, "edit_planner", None))
     assert message.status == "error" and message.content == (
@@ -324,7 +368,7 @@ def test_a_builder_that_fails_reaches_the_planner_as_an_error_and_uses_a_call(or
     assert [h["snapshot_id"] for h in handbacks] == ["s"]
 
 
-def test_a_builder_with_compaction_on_delegation_compacts_after_it_submits_before_the_review(orch):
+def test_a_builder_with_compaction_on_delegation_compacts_after_it_submits(orch):
     o, replies, seen = orch
     from agent.harness import CONTINUATION
     replies["coder"] = [("", [("submit_coder", {"report": "one"})]), ("SUMMARY", []),
@@ -334,15 +378,10 @@ def test_a_builder_with_compaction_on_delegation_compacts_after_it_submits_befor
         return {"snapshot_id": "s"}
     builder = o.Role("coder", lambda scratch: "C", [], "submit_coder", Schema.Report, check,
                      compact_on_delegation=True)
-    log = []
-
-    def reviewer():
-        log.append([m.type for m in builder.messages])
-        return FakeRole([{"verdict": "carries_out_plan", "findings": "f"}], [], "edit_reviewer")
-    tool = o.delegate(builder, reviewer, o.EditPlan, [], lambda briefing, b: "x", caller=lambda: FakeRole([], []))
+    tool = o.agent_tool("coder", o.EditPlan, o.build(builder, []), caller=lambda: FakeRole([], []))
     plan = dict(problem="p", evidence="e", mechanism="m", check="c")
     asyncio.run(tool.ainvoke(plan))
-    assert log == [["human"]] and builder.messages[0].content == (
+    assert [m.type for m in builder.messages] == ["human"] and builder.messages[0].content == (
         f"{builder.pinned}\n\n{CONTINUATION.format(summary='SUMMARY')}")
     asyncio.run(tool.ainvoke(plan))
     assert [m.type for m in seen[2][1]] == ["system", "human", "human"]
@@ -360,8 +399,8 @@ def test_seed_flag_defaults_and_reviewers_may_enable_delegation_compaction(orch,
         built[name] = self.compact_on_delegation
     monkeypatch.setattr(o.Role, "__init__", record)
     o.check_roles()
-    assert built == {"data_engineer": True, "coder": True, "recipe_planner": False, "edit_planner": False,
-                     "recipe_reviewer": False, "edit_reviewer": False}
+    assert built == {"data_engineer": True, "researcher": True, "coder": True, "recipe_planner": False,
+                     "edit_planner": False, "recipe_reviewer": False, "edit_reviewer": False}
 
     def reviewer_too(self, name, *a, **k):
         record(self, name, *a, **{**k, "compact_on_delegation": name.endswith("reviewer") or
@@ -386,6 +425,9 @@ def test_every_handoff_honors_the_outgoing_role_flag(orch, flags, rounds):
         replies["coder"].append(("", [("submit_coder", {"report": f"built {i}"})]))
         if builder_flag:
             replies["coder"].append(("BUILDER SUMMARY", []))
+        replies["edit_planner"].append(("", [("edit_reviewer", {"snapshot_id": "s"})]))
+        if planner_flag:
+            replies["edit_planner"].append(("PLANNER SUMMARY", []))
         replies["edit_reviewer"].append(("", [("submit_review", {"verdict": "carries_out_plan", "findings": "checked"})]))
         if reviewer_flag:
             replies["edit_reviewer"].append(("REVIEW SUMMARY", []))
@@ -394,7 +436,6 @@ def test_every_handoff_honors_the_outgoing_role_flag(orch, flags, rounds):
         return {"snapshot_id": "s"}
     builder = o.Role("coder", lambda s: "builder context", [], "submit_coder", Schema.Report, built,
                      compact_on_delegation=builder_flag)
-    builder.name = "future_builder"
     reviews = []
     def reviewer():
         role = o.Role("edit_reviewer", lambda s: "review context", [], "submit_review", o.Review,
@@ -402,8 +443,10 @@ def test_every_handoff_honors_the_outgoing_role_flag(orch, flags, rounds):
         reviews.append(role)
         return role
     handbacks = []
-    tool = o.delegate(builder, reviewer, o.EditPlan, handbacks, lambda p, b: "review", caller=lambda: planner)
-    planner = o.Role("edit_planner", lambda s: "planner context", [tool], "finish", Schema.Report,
+    caller = lambda: planner
+    tools = [o.agent_tool("future_builder", o.EditPlan, o.build(builder, handbacks), caller=caller),
+             o.agent_tool("edit_reviewer", o.ReviewRequest, o.review(reviewer, handbacks, asynced(lambda h: "review")), caller=caller)]
+    planner = o.Role("edit_planner", lambda s: "planner context", tools, "finish", Schema.Report,
                      compact_on_delegation=planner_flag)
     assert asyncio.run(planner.run("work")) == {"report": "done"}
     assert len(handbacks) == rounds and len(reviews) == rounds
@@ -411,6 +454,7 @@ def test_every_handoff_honors_the_outgoing_role_flag(orch, flags, rounds):
     for _ in range(rounds):
         expected += ["edit_planner"] * (1 + planner_flag)
         expected += ["coder"] * (1 + builder_flag)
+        expected += ["edit_planner"] * (1 + planner_flag)
         expected += ["edit_reviewer"] * (1 + reviewer_flag)
     assert [name for name, _ in seen] == [*expected, "edit_planner"]
     assert all(not role.scratch.exists() for role in reviews)
@@ -423,9 +467,12 @@ def test_every_handoff_honors_the_outgoing_role_flag(orch, flags, rounds):
 def test_compaction_failure_is_a_tool_error_and_prevents_the_next_handoff(orch, failure_role):
     o, replies, seen = orch
     plan = dict(problem="p", evidence="e", mechanism="m", check="c")
+    reviewed = failure_role == "edit_reviewer"
     replies.update({"edit_planner": [("", [("coder", plan)])],
                     "coder": [("", [("submit_coder", {"report": "built"})])],
                     "edit_reviewer": [("", [("submit_review", {"verdict": "falls_short", "findings": "f"})])]})
+    if reviewed:
+        replies["edit_planner"].append(("", [("edit_reviewer", {"snapshot_id": "s"})]))
     replies[failure_role].append(RuntimeError("provider unavailable"))
     replies["edit_planner"].append(("", [("finish", {"report": "recovered"})]))
     async def built(value):
@@ -434,20 +481,21 @@ def test_compaction_failure_is_a_tool_error_and_prevents_the_next_handoff(orch, 
                      compact_on_delegation=failure_role == "coder")
     reviews = []
     def reviewer():
-        role = o.Role("edit_reviewer", lambda s: "C", [], "submit_review", o.Review,
-                      compact_on_delegation=failure_role == "edit_reviewer")
+        role = o.Role("edit_reviewer", lambda s: "C", [], "submit_review", o.Review, compact_on_delegation=reviewed)
         reviews.append(role)
         return role
     handbacks = []
-    tool = o.delegate(builder, reviewer, o.EditPlan, handbacks, lambda p, b: "review", caller=lambda: planner)
-    planner = o.Role("edit_planner", lambda s: "C", [tool], "finish", Schema.Report,
+    caller = lambda: planner
+    tools = [o.agent_tool("coder", o.EditPlan, o.build(builder, handbacks), caller=caller),
+             o.agent_tool("edit_reviewer", o.ReviewRequest, o.review(reviewer, handbacks, asynced(lambda h: "review")), caller=caller)]
+    planner = o.Role("edit_planner", lambda s: "C", tools, "finish", Schema.Report,
                      compact_on_delegation=failure_role == "edit_planner")
     assert asyncio.run(planner.run("go"))["report"] == "recovered"
-    assert handbacks == []
+    assert len(handbacks) == reviewed                          # a builder whose handoff failed handed nothing back
     errors = [m for m in planner.messages if m.type == "tool" and m.status == "error"]
     assert len(errors) == 1 and errors[0].text == "Error: RuntimeError: provider unavailable"
-    assert len([m for m in planner.messages if m.type == "tool"]) == 2
-    assert bool(reviews) == (failure_role == "edit_reviewer")
+    assert len([m for m in planner.messages if m.type == "tool"]) == 2 + reviewed
+    assert bool(reviews) == reviewed
     assert bool(builder.messages) == (failure_role != "edit_planner")
     assert all(not role.scratch.exists() for role in reviews)
     planner.close(), builder.close()
@@ -468,8 +516,7 @@ def test_threshold_and_delegation_share_one_summary_and_mixed_batches_stay_valid
     replies["edit_planner"] = [("whole batch", [("echo", {"text": "before"}), ("coder", plan),
                                                 ("echo", {"text": "after"})]), ("SUMMARY", []), ("done", [])]
     builder = FakeRole([{"report": "built", "snapshot_id": "s"}], [])
-    reviewer = lambda: FakeRole([{"verdict": "falls_short", "findings": "f"}], [])
-    tool = o.delegate(builder, reviewer, o.EditPlan, [], lambda p, b: "review", caller=lambda: planner)
+    tool = o.agent_tool("coder", o.EditPlan, o.build(builder, []), caller=lambda: planner)
     ran = []
     async def echo(text: str) -> str:
         ran.append(text)
@@ -497,13 +544,12 @@ def test_threshold_and_delegation_share_one_summary_and_mixed_batches_stay_valid
 def test_submit_result_accepts_only_a_handed_back_snapshot_and_lists_the_valid_ones(orch):
     o = orch[0]
     from langchain_core.tools import ToolException
-    handbacks = [{"snapshot_id": "a", "review": {"verdict": "falls_short"}, "submission": {"data_commit": None}},
-                 {"snapshot_id": "b", "review": {"verdict": "carries_out_plan"}, "submission": {"data_commit": "c"}}]
+    handbacks = [{"snapshot_id": "a", "data_commit": None}, {"snapshot_id": "b", "data_commit": "c"}, {"snapshot_id": "e"}]
     asyncio.run(o.result_check(handbacks, needs_result=False)({"snapshot_id": "a"}))
     with pytest.raises(ToolException, match=r"^z is not a snapshot handed back in this conversation\. The ones you can "
-                                            r"accept: a \(falls_short\); b \(carries_out_plan\)\.$"):
+                                            r"accept: a, b, e\.$"):
         asyncio.run(o.result_check(handbacks, needs_result=False)({"snapshot_id": "z"}))
-    with pytest.raises(ToolException, match=r"with a data commit and a recipe\. The ones you can accept: b "):
+    with pytest.raises(ToolException, match=r"with a data commit and a recipe\. The ones you can accept: b\.$"):
         asyncio.run(o.result_check(handbacks, needs_result=True)({"snapshot_id": "a", "train": True}))
     asyncio.run(o.result_check(handbacks, needs_result=True)({"snapshot_id": "a", "train": False}))   # continue
     with pytest.raises(ToolException, match="none yet"):
@@ -522,13 +568,14 @@ class FakeSession:
         self.calls.append((name, args))
         result = {"snapshot": {"snapshot_id": f"s{len(self.calls)}"},
                   "recipe_check": {"ok": self.recipe_ok, "failures": [] if self.recipe_ok else ["too few clips"]},
-                  "data_commit": {"commit_id": "c" * 64, "datasets": {}}}[name]
+                  "data_commit": {"commit_id": "c" * 64, "datasets": {}},
+                  "snapshot_code": {"path": f"/workspace/staging/snapshots/{args.get('snapshot_id')}"}}[name]
         return NS(is_error=False, structured_content=result, content=[])
 
 
 def _builder(o, role_name, ctx, session):
     roles = (o.recipe_roles(ctx, session, []) if role_name == "data_engineer" else o.edit_roles(ctx, session, [], None))
-    return roles[1]
+    return roles[1][0]
 
 
 def test_the_data_engineers_hand_back_is_checked_then_snapshotted(orch):
@@ -569,7 +616,7 @@ def test_the_coders_hand_back_needs_a_passing_self_test(orch, monkeypatch):
     assert session.calls == [("snapshot", {})]
 
 
-def test_check_roles_builds_all_six_roles(orch, monkeypatch):
+def test_check_roles_builds_every_role(orch, monkeypatch):
     o = orch[0]
     built = []
     real = o.Role.__init__
@@ -579,57 +626,41 @@ def test_check_roles_builds_all_six_roles(orch, monkeypatch):
         real(self, name, *a, **k)
     monkeypatch.setattr(o.Role, "__init__", record)
     o.check_roles()
-    assert sorted(built) == sorted(["data_engineer", "recipe_planner", "recipe_reviewer", "coder", "edit_planner",
-                                    "edit_reviewer"])
+    assert sorted(built) == sorted(["data_engineer", "recipe_planner", "recipe_reviewer", "researcher", "coder",
+                                    "edit_planner", "edit_reviewer"])
 
 
-def test_the_planner_tools_follow_the_roles_missions(orch):
+def test_every_role_of_a_phase_gets_the_same_kernel_and_local_tools(orch):
     o = orch[0]
     from langchain_core.tools import StructuredTool
 
     async def noop() -> str:
         return ""
-    ktools = [StructuredTool.from_function(coroutine=noop, name=n, description=n)
-              for n in ("data_query", "data_ingest", "hf_download", "ask", "read_knowledge", "caption_videos")]
+    kernel = {"data_query", "data_ingest", "hf_download", "read_knowledge", "caption_videos", "batched_ask",
+              "job_status", "job_wait", "job_cancel"}
+    ktools = [StructuredTool.from_function(coroutine=noop, name=n, description=n) for n in sorted(kernel)]
+    local = {"write_file", "edit_file", "run_command", "arxiv_search", "arxiv_read", "web_search", "web_read"}
     names = lambda role: {t.name for t in role.tools}
-    planner, engineer, reviewer = o.recipe_roles(None, None, ktools)
-    assert names(planner) == {"data_engineer", "data_query", "ask", "read_knowledge", "write_file", "edit_file",
-                              "run_command", "arxiv_search", "arxiv_read", "submit_result"}
-    assert {"data_ingest", "hf_download", "caption_videos", "submit_data_engineer"} <= names(engineer)
-    assert names(reviewer()) == {"data_query", "ask", "read_knowledge", "write_file", "edit_file", "run_command",
-                                 "submit_review"}
-    planner, coder, reviewer = o.edit_roles(None, None, ktools, None)
-    assert names(planner) == {"coder", "ask", "read_knowledge", "write_file", "edit_file", "run_command", "arxiv_search",
-                              "arxiv_read", "submit_result"}
-    assert names(coder) == {"ask", "read_knowledge", "self_test", "write_file", "edit_file", "run_command", "submit_coder"}
-    assert names(reviewer()) == {"ask", "read_knowledge", "self_test", "write_file", "edit_file", "run_command",
-                                 "submit_review"}
+    planner, (engineer, researcher), reviewer = o.recipe_roles(None, None, ktools)
+    assert names(planner) == kernel | local | {"data_engineer", "recipe_reviewer", "researcher", "submit_result"}
+    assert names(engineer) == kernel | local | {"submit_data_engineer"}
+    assert names(researcher) == kernel | local | {"submit_research"}
+    assert names(reviewer()) == kernel | local | {"submit_review"}
+    edit = local | {"batched_ask", "job_status", "job_wait", "job_cancel", "read_knowledge", "self_test"}
+    planner, (coder,), reviewer = o.edit_roles(None, None, ktools, None)
+    assert names(planner) == edit | {"coder", "edit_reviewer", "submit_result"}
+    assert names(coder) == edit | {"submit_coder"}
+    assert names(reviewer()) == edit - {"self_test"} | {"submit_review"}      # every snapshot it reviews passed it
     run_command = lambda role: next(t for t in role.tools if t.name == "run_command").description
     assert f"in {o.AGENT_ROOT} " in run_command(coder) and f"in {planner.scratch} " in run_command(planner)
 
 
-def test_a_planners_delegate_tool_names_its_builders_tools(orch):
+def test_a_planner_reaches_every_other_role_through_a_tool_of_its_name(orch):
     o = orch[0]
-    for planner, builder, _ in (o.recipe_roles(None, None, []), o.edit_roles(None, None, [], None)):
-        tool = next(t for t in planner.tools if t.name == builder.name)
-        listed = tool.description.split(" Its tools: ")[1].split(", ")
-        assert listed == [t.name for t in builder.tools if t.name != builder.submit] and builder.submit not in listed
-    assert tool.description == "Brief the coder. Its tools: self_test, write_file, edit_file, run_command"
-
-
-def test_the_recipe_planner_sees_the_engineer_tools_it_cannot_call(orch):
-    o = orch[0]
-    from langchain_core.tools import StructuredTool
-
-    async def noop() -> str:
-        return ""
-    ktools = [StructuredTool.from_function(coroutine=noop, name=n, description=f"{n} does this.")
-              for n in ("data_query", "data_ingest", "read_knowledge", "rollout_h3")]
-    planner, engineer, _ = o.recipe_roles(None, None, ktools)
-    tool = next(t for t in planner.tools if t.name == "data_engineer")
-    assert tool.description.split("\n\n")[1] == ("The data_engineer tools you cannot call yourself:\n"
-                                                 "- data_ingest: data_ingest does this.\n"
-                                                 "- rollout_h3: rollout_h3 does this.")
+    for planner, kept, reviewer in (o.recipe_roles(None, None, []), o.edit_roles(None, None, [], None)):
+        tools = {t.name: t for t in planner.tools}
+        for role in (*kept, reviewer()):
+            assert tools[role.name].metadata == {"ends_batch": True} and tools[role.name].description
 
 
 # ---- pure helpers ----
@@ -654,6 +685,42 @@ def test_arxiv_search_refuses_fewer_than_one_result_without_a_request(monkeypatc
     for n in (0, -1):
         with pytest.raises(ToolException, match="^max_results must be at least 1$"):
             arxiv_search.invoke({"query": "q", "max_results": n})
+
+
+def test_web_search_returns_title_url_and_snippet_and_web_read_saves_the_pages_text(tmp_path, monkeypatch):
+    from agent import tools
+
+    class Search:
+        def text(self, query, max_results):
+            return [{"title": f"{query} {max_results}", "href": "https://example.com/a?b=1", "body": "snippet"}]
+    monkeypatch.setattr(tools, "DDGS", Search)
+    assert tools.web_search.invoke({"query": "q", "max_results": 3}) == [
+        {"title": "q 3", "url": "https://example.com/a?b=1", "snippet": "snippet"}]
+    monkeypatch.setenv("AR_WORKSPACE", str(tmp_path))
+    monkeypatch.setattr(tools, "_fetch", lambda url: "<html><h1>Title</h1><script>x()</script><p>Body text.</p></html>")
+    got = tools.web_read.invoke({"url": "https://example.com/a?b=1"})
+    path = Path(got.pop("path"))
+    assert got == {"chars": 16, "sections": ["Title"]} and path.parent == tmp_path / "web"
+    assert path.name.startswith("example.com_a_b_1-") and path.read_text() == "Title\nBody text."
+    other = tools.web_read.invoke({"url": "https://example.com/a&b=1"})["path"]     # the same name once cleaned
+    assert other != str(path) and path.read_text() == "Title\nBody text."
+
+
+def test_web_read_refuses_a_page_that_is_not_html_or_text(monkeypatch):
+    import email.message
+    import urllib.request
+    from agent import tools
+    from langchain_core.tools import ToolException
+
+    class Response:
+        headers = email.message.Message()
+        headers["Content-Type"] = "application/pdf"
+        def __enter__(self): return self
+        def __exit__(self, *exc): return False
+        def read(self): return b"%PDF-1.7"
+    monkeypatch.setattr(urllib.request, "urlopen", lambda request, timeout: Response())
+    with pytest.raises(ToolException, match=r"^https://a\.org/p\.pdf is application/pdf, not a web page"):
+        tools.web_read.func("https://a.org/p.pdf")
 
 
 def test_every_listed_component_exists_in_the_seed():
@@ -706,7 +773,7 @@ def test_plan_fields_are_capped_so_a_plan_cannot_dictate_file_contents():
 
 # ---- prompts ----
 
-ROLES = ("edit_planner", "coder", "edit_reviewer", "recipe_planner", "data_engineer", "recipe_reviewer")
+ROLES = ("edit_planner", "coder", "edit_reviewer", "recipe_planner", "data_engineer", "recipe_reviewer", "researcher")
 
 
 def test_each_role_has_its_prompt_file_used_as_is(orch):
@@ -729,7 +796,7 @@ def test_prompts_have_no_node_facts_wrapped_lines_or_dated_notes():
 
 def test_the_held_out_rule_is_in_the_data_prompts_and_the_node_rule_in_the_edit_prompts():
     read = lambda role: (SEED / "agent" / "prompts" / f"{role}.md").read_text()
-    for role in ("recipe_planner", "data_engineer", "recipe_reviewer"):
+    for role in ("recipe_planner", "data_engineer", "recipe_reviewer", "researcher"):
         assert "The evaluation set is held out." in read(role)
     for role in ("edit_planner", "coder"):
         assert "write no specific node, nor its scores or metrics, into the change" in read(role)
@@ -766,16 +833,19 @@ def _scripts():
         [_call("submit_data_engineer", {"report": "r", "data_commit": C0})],           # refused: not all three
         [_call("submit_data_engineer", {"report": "downloads are disabled; the pool has clips"})],      # SNAP1
         [_text("ENGINEER SUMMARY 1")],                                                  # compaction on delegation
+        [_call("recipe_reviewer", {"snapshot_id": "SNAP1", "focus": "whether anything was built"})],   # planner
         [_call("submit_review", {"verdict": "falls_short", "findings": "no data commit"})],
         [_call("submit_result", {"snapshot_id": "SNAP1", "summary": "s", "train": True})],   # planner: refused
+        [_call("researcher", {"question": "Do the pool's clips cover walking?"})],
+        [_call("submit_research", {"findings": "they do", "evidence": "data_query"})],
+        [_text("RESEARCHER SUMMARY")],
         [_call("data_engineer", {**PLAN, "hypothesis": "pool clips suffice"})],
         [_call("submit_data_engineer", {"report": "pool clips, 200 steps", "data_commit": C0,      # SNAP2
                                         "recipe": {"optimizer.max_steps": 200.4, "optimizer.lr": 1e-5},
                                         "rationale": "fits the data"})],
         [_text("ENGINEER SUMMARY 2")],
-        [_call("submit_review", {"verdict": "carries_out_plan", "findings": "checked 3 clips"})],
         [_call("submit_result", {"snapshot_id": "SNAP2", "summary": "Pool clips suffice; trained for 200 steps.",
-                                 "train": True})],
+                                 "train": True})],                                      # accepted without a review
     ]
     edit = [
         [_call("run_command", {"command": "pwd && touch notes.txt"}),                   # planner: in its scratch
@@ -792,8 +862,8 @@ def _scripts():
                              "new_string": "SIBLINGS_SHOWN = 8"})],
         [_call("submit_coder", {"report": "The briefing now shows eight siblings."})],                 # SNAP1
         [_text("CODER SUMMARY")],                                                       # compaction on delegation
-        [_call("self_test", {}),                                                                        # reviewer
-         _call("run_command", {"command": "grep -c 'SIBLINGS_SHOWN = 8' $AR_AGENT_DIR/agent/briefing.py"})],
+        [_call("edit_reviewer", {"snapshot_id": "SNAP1"})],                             # planner
+        [_call("run_command", {"command": "grep -c 'SIBLINGS_SHOWN = 8' $AR_AGENT_DIR/agent/briefing.py"})],  # reviewer
         [_call("submit_review", {"verdict": "carries_out_plan", "findings": "briefing.py shows eight"})],
         [_call("submit_result", {"snapshot_id": "SNAP1", "summary": "Fewer siblings in the planner's context."})],
     ]
@@ -802,12 +872,13 @@ def _scripts():
 
 @pytest.fixture(scope="module")
 def kernel(tmp_path_factory):
-    from ar_kernel.contract.verify import _MockCaption, _MockData, _MockHf
-    from ar_kernel.tools.ask import MockAsk, register_ask_tool
+    from ar_kernel.config import KernelConfig
+    from ar_kernel.contract.verify import _MockBatchedAsk, _MockCaption, _MockData, _MockHf
     from ar_kernel.gateway.app import create_gateway_app
     from ar_kernel.gateway.mock import MockBook
     from ar_kernel.gateway.store import CallStore
     from ar_kernel.services import RunServices, socket_dir_for
+    from ar_kernel.tools.batched_ask import register_batched_ask_tool
     from ar_kernel.tools.captioner import register_caption_tool
     from ar_kernel.tools.context import TokenRegistry
     from ar_kernel.tools.data_tools import register_data_tools
@@ -853,7 +924,8 @@ def kernel(tmp_path_factory):
     register_job_tools(mcp, kit, queue)
     queue.register(_MockCaption())
     register_caption_tool(mcp, kit, queue)
-    register_ask_tool(mcp, kit, MockAsk())
+    queue.register(_MockBatchedAsk(KernelConfig.load()))
+    register_batched_ask_tool(mcp, kit, queue)
     register_knowledge_tool(mcp, kit)
     services = RunServices(socket_dir_for(run))
     store = SeenStore(run)
@@ -958,35 +1030,37 @@ def test_improve_recipe_full_flow(kernel, tmp_path):
         "rationale": "fits the data"}                                                   # int coerced
     outputs = _tool_outputs(store, "n-recipe")
     for fragment in ("Error: invalid arguments for data_engineer:\ndata: ", "Not run: data_engineer ran in this turn",
-                     "Error: no_such_tool is not a valid tool", "Give data_commit, recipe and rationale together",
+                     "Error: no_such_tool is not a valid tool", "Give data_commit, recipe, and rationale together",
                      "is not a snapshot handed back in this conversation with a data commit and a "
                      "recipe. The ones you can accept: none yet."):
         assert any(fragment in o for o in outputs), fragment
     assert any(o.startswith("Error: ") and "ToolException" not in o and "downloads are disabled" in o
                for o in outputs)                                                 # kernel tool error reported
     roles = _by_role(store, "n-recipe")
-    assert set(roles) == {"recipe_planner", "data_engineer", "recipe_reviewer"}
-    planner_tools = _tools_of(roles["recipe_planner"])
-    assert {"data_engineer", "hf_search", "data_query", "data_fetch", "ask", "read_knowledge", "run_command",
-            "arxiv_search", "submit_result"} <= planner_tools
-    assert not {"hf_download", "data_ingest", "data_commit", "caption_videos", "snapshot"} & planner_tools
-    assert {"submit_data_engineer", "read_knowledge", "data_ingest", "arxiv_search"} <= _tools_of(roles["data_engineer"])
-    assert "snapshot" not in _tools_of(roles["data_engineer"])
-    assert {"submit_review", "data_query", "ask"} <= _tools_of(roles["recipe_reviewer"])
+    assert set(roles) == {"recipe_planner", "data_engineer", "recipe_reviewer", "researcher"}
+    shared = {"hf_search", "hf_download", "data_query", "data_fetch", "data_ingest", "data_commit", "caption_videos",
+              "batched_ask", "job_wait", "read_knowledge", "run_command", "arxiv_search"}
+    for role, own in (("recipe_planner", {"data_engineer", "recipe_reviewer", "researcher", "submit_result"}),
+                      ("data_engineer", {"submit_data_engineer"}), ("recipe_reviewer", {"submit_review"}),
+                      ("researcher", {"submit_research"})):
+        assert shared | own <= _tools_of(roles[role]) and not {"snapshot", "snapshot_code"} & _tools_of(roles[role]), role
     engineer = _users(roles["data_engineer"])
     assert engineer[0].startswith("<context>") and "<plan>" in engineer[0] and "- name: rain starting" in engineer[0]
     assert "LoRA (rank/alpha): 48/48." in engineer[0]
     # its last request compacts on delegation; the revised plan came after the first compaction's summary
     assert engineer[-2].startswith("The planner revised the plan.") and "pool clips suffice" in engineer[-2]
     assert "ENGINEER SUMMARY 1" in engineer[0] and engineer[-1] == (SEED / "agent" / "prompts" / "compact.md").read_text()
-    reviewer_first = _users(roles["recipe_reviewer"])[0]
-    assert "<report>\npool clips, 200 steps\n</report>" in reviewer_first and '"rationale": "fits the data"' in reviewer_first
-    handbacks = [json.loads(m["content"]) for m in roles["recipe_planner"][-1]["messages"]
-                 if m.get("role") == "tool" and m["content"].startswith('{\n "snapshot_id"')]
-    assert [h["review"]["verdict"] for h in handbacks] == ["falls_short", "carries_out_plan"]
+    reviewer_first = _users(roles["recipe_reviewer"])[0]                # the stored plan and report, and the focus
+    assert "<plan>" in reviewer_first and "<report>\ndownloads are disabled; the pool has clips\n</report>" in reviewer_first
+    assert '"data_commit": null' in reviewer_first and reviewer_first.endswith("<focus>\nwhether anything was built\n</focus>")
+    assert _users(roles["researcher"])[0].endswith("</context>\n\nDo the pool's clips cover walking?")
+    returned = [json.loads(m["content"]) for m in roles["recipe_planner"][-1]["messages"]
+                if m.get("role") == "tool" and m["content"].startswith("{\n")]
+    assert [sorted(r) for r in returned] == [["report", "snapshot_id"], ["findings", "verdict"],
+                                             ["evidence", "findings", "open"], ["report", "snapshot_id"]]
     assert {p.name.split("-")[0] for p in (tmp_path / "ws" / "tool_output").iterdir()} == {
-        "recipe_planner", "data_engineer", "recipe_reviewer"}
-    assert [p.name for p in (tmp_path / "ws" / "scratch").iterdir()] == ["data_engineer-1"]   # kept for later subphases
+        "recipe_planner", "data_engineer", "recipe_reviewer", "researcher"}
+    assert sorted(p.name for p in (tmp_path / "ws" / "scratch").iterdir()) == ["data_engineer-1", "researcher-2"]   # kept
     assert not (tmp_path / "ws" / "staging" / ".guard").exists()
 
 
@@ -1006,17 +1080,20 @@ def test_edit_self_plans_builds_reviews_and_accepts_a_snapshot(kernel, tmp_path)
                      "nope is not a snapshot handed back in this conversation. The ones you can accept: none yet.",
                      "Error: invalid arguments for coder:\nproblem: ",
                      "Error: The self-test failed. Fix these first:\nedit_self must take exactly one positional",
-                     "self-test passed", "exit 0\n1\n"):
+                     "exit 0\n1\n"):
         assert any(fragment in o for o in outputs), fragment
     planner_scratch = next(o for o in outputs if o.startswith("exit 0\n") and "/scratch/edit_planner-" in o)
     assert planner_scratch.split("\n")[1].startswith(str(tmp_path / "ws" / "scratch" / "edit_planner-"))
     roles = _by_role(store, "n-edit")
     assert set(roles) == {"edit_planner", "coder", "edit_reviewer"}
-    assert {"coder", "run_command", "ask", "read_knowledge", "arxiv_search", "submit_result"} <= _tools_of(roles["edit_planner"])
-    assert not {"data_ingest", "hf_download", "caption_videos", "snapshot", "self_test"} & _tools_of(roles["edit_planner"])
-    assert {"self_test", "ask", "read_knowledge", "submit_coder"} <= _tools_of(roles["coder"])
-    assert not {"arxiv_search", "data_ingest"} & _tools_of(roles["coder"])
-    assert {"self_test", "submit_review"} <= _tools_of(roles["edit_reviewer"])
+    shared = {"batched_ask", "job_status", "job_wait", "job_cancel", "read_knowledge", "run_command", "arxiv_search"}
+    for role, own in (("edit_planner", {"coder", "edit_reviewer", "submit_result", "self_test"}),
+                      ("coder", {"submit_coder", "self_test"}), ("edit_reviewer", {"submit_review"})):
+        assert shared | own <= _tools_of(roles[role]), role
+        assert not {"data_ingest", "hf_download", "caption_videos", "snapshot", "snapshot_code"} & _tools_of(roles[role]), role
+    assert "self_test" not in _tools_of(roles["edit_reviewer"])           # every snapshot it reviews passed it
+    reviewed = re.search(r"its code, as the coder handed it back, is in (\S+)\n", _users(roles["edit_reviewer"])[0])[1]
+    assert (tmp_path / Path(reviewed).relative_to("/workspace/staging") / "agent" / "briefing.py").is_file()
     coder_first = _users(roles["coder"])[0]
     assert coder_first.startswith("<context>") and "- Components of this agent:" in coder_first and "<plan>" in coder_first
 

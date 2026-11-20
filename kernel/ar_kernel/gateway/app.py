@@ -32,8 +32,8 @@ FILE_PART_TYPES = {"file", "input_file"}
 IMAGE_PART_TYPES = {"image_url", "image", "input_image"}
 NO_VIDEO_MESSAGE = ("video content is not accepted by the gateway; caption clips with the caption_videos "
                     "kernel tool (a GPU job) instead of sending video directly")
-NO_IMAGE_MESSAGE = ("image content is not accepted by the gateway; ask about images with the ask kernel "
-                    "tool instead of sending them directly")
+NO_IMAGE_MESSAGE = ("image content is not accepted by the gateway; ask about images with the batched_ask "
+                    "kernel tool (a GPU job) instead of sending them directly")
 
 
 def _is_video_part(part) -> bool:
@@ -262,7 +262,7 @@ def create_gateway_app(*, registry, store: CallStore, allowed_models: set[str],
         if r := _check(sp, "stream", bool(body.get("stream")), 400,
                        "streaming is not supported by the gateway; use non-streaming calls"):
             return r
-        # Images reach the model only through the ask tool, which caps their number and size.
+        # Images reach a model only through batched_ask, which caps their number and size.
         for name, is_part, message in (("video", _is_video_part, NO_VIDEO_MESSAGE),
                                        ("image", _is_image_part, NO_IMAGE_MESSAGE)):
             if r := _check(sp, name, carries(body, is_part), 400, message):

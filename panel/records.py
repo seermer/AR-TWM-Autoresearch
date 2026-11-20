@@ -164,7 +164,7 @@ class Records:
 
     def calls(self, node_id: str | None = None, phase: str | None = None, attempt: int | None = None) -> list[Call]:
         """Every call that reached the model, in time order; with `node_id`, only that phase attempt's agent calls
-        (a kernel tool's own call, ask, is no conversation)."""
+        (a kernel tool's own call is no conversation)."""
         out = []
         for n in self.named("llm.request"):
             if node_id is not None and self.where(n.id) != (node_id, phase, attempt):

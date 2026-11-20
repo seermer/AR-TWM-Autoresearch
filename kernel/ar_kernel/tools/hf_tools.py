@@ -181,7 +181,7 @@ class HfTools:
 
 def register_hf_tools(mcp, kit, tools: HfTools) -> None:
     @mcp.tool(name="hf_search", description="Search Hugging Face datasets or models. Every word of `query` must "
-              "appear in the repo id or tags. Returns ids, tags and whether the repo is gated.")
+              "appear in the repo id or tags. Returns ids, tags, and whether the repo is gated.")
     async def hf_search(
             query: Annotated[str, Field(description="words that must all appear in the repo id or tags")],
             ctx: Context,
@@ -197,7 +197,7 @@ def register_hf_tools(mcp, kit, tools: HfTools) -> None:
               "(a gated repo with accessible false cannot be downloaded with this token).")
     async def hf_list_files(
             repo: Annotated[str, Field(description="repo id, 'owner/name'")],
-            revision: Annotated[str, Field(description="branch, tag or commit, e.g. 'main'")],
+            revision: Annotated[str, Field(description="branch, tag, or commit, e.g. 'main'")],
             ctx: Context,
             pattern: Annotated[str, Field(description="fnmatch pattern; '*' also crosses folders, e.g. 'videos/*.mp4'")] = "*",
             limit: Annotated[int, Field(description="files per page, at most 1000")] = LIST_PAGE,
@@ -212,7 +212,7 @@ def register_hf_tools(mcp, kit, tools: HfTools) -> None:
               "repo into /workspace/staging/hf/. The revision is pinned to a commit SHA.")
     async def hf_download(
             repo: Annotated[str, Field(description="repo id, 'owner/name'")],
-            revision: Annotated[str, Field(description="branch, tag or commit; the result pins it to a commit")],
+            revision: Annotated[str, Field(description="branch, tag, or commit; the result pins it to a commit")],
             patterns: Annotated[list[str] | str, Field(description="fnmatch patterns or exact paths of the files "
                                                                    f"to fetch, {FROM_FILE}")],
             ctx: Context,

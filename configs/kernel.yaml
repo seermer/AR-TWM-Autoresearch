@@ -80,10 +80,6 @@ telemetry:
 tools:
   job_wait_max_s: 3600
   failure_alert_after: 3          # a tool failing this many times in a row records an alert
-ask:                             # the ask tool: one stateless question to the agent's model
-  max_images_per_phase: 100      # per phase attempt, shared by all its roles; a question without images is not limited
-  max_images_per_call: 8
-  max_image_side: 1024           # px; larger images are downscaled before they are sent
 captioner:                       # caption_videos GPU job: a local vLLM server, never the paid agent model
   env: vllm             # conda env with vLLM (0.32.0), lives in .envs/vllm
   min_total_gpu_gib: 96          # aggregate GPU memory in GiB
@@ -111,6 +107,12 @@ locate_events:                   # locate_events GPU job: the captioner's model,
   reasoning_effort: low          # sent with each request (low / medium / xhigh)
   frame_width: 960               # pixels of one frame, the image of one request
   request_timeout_s: 300         # one frame
+batched_ask:                     # batched_ask GPU job: the captioner's model, asked stand-alone questions with images
+  max_queries: 100               # per job
+  max_images_per_query: 8
+  max_image_side: 1024           # px; larger images are downscaled before they are sent
+  reasoning_effort: low          # sent with each request (low / medium / xhigh)
+  request_timeout_s: 300         # one query
 gateway:
   model_allowlist: []            # OPENAI_MODEL from the environment is always allowed too
   upstream_timeout_s: 600

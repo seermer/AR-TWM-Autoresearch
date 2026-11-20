@@ -57,7 +57,7 @@ export default function Cost() {
             <Charts calls={c.calls} />
             <div className="grid2">
               <Section title="By node and phase"><Table rows={c.by_phase} cols={["node", "phase", "calls", "tokens", "usd", "latency_s", "errors"].map((key) => ({ key }))} /></Section>
-              <Section title="By role" note="role = the agent's own label; ask calls excluded"><Table rows={c.by_role} cols={["role", "conversations", "calls", "tokens", "usd"].map((key) => ({ key }))} /></Section>
+              <Section title="By role" note="role = the agent's own label; kernel tools' own calls excluded"><Table rows={c.by_role} cols={["role", "conversations", "calls", "tokens", "usd"].map((key) => ({ key }))} /></Section>
             </div>
             <Section title={`Non-200 responses (${c.errors.length})`} collapsed={!c.errors.length}><Table rows={c.errors} cols={["time", "node", "phase", "status"].map((key) => ({ key }))} /></Section>
             <Section title={`Every model call (${c.calls.length})`} note="click one for its record">

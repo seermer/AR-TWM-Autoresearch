@@ -15,7 +15,7 @@ from ..gateway.mock import MockBook
 from ..gateway.store import CallStore
 from ..sandbox.runner import Mounts, container_name, run_container
 from ..services import RunServices, socket_dir_for
-from ..tools.ask import MockAsk, register_ask_tool
+from ..tools.batched_ask import TOOL as ASK_TOOL, register_batched_ask_tool
 from ..tools.captioner import TOOL as CAPTION_TOOL, register_caption_tool
 from ..tools.locate_events import TOOL as LOCATE_TOOL, register_locate_tool
 from ..tools.context import TokenRegistry
@@ -107,6 +107,20 @@ class _MockLocate:
                 "load_s": 0.0, "gpu_memory_mib": None, "gpu_memory_released": None}
 
 
+class _MockBatchedAsk:
+    """batched_ask in smoke runs: a queued job like the real one, but it never starts vLLM."""
+    name = tool = ASK_TOOL
+
+    def __init__(self, cfg) -> None:
+        block = cfg.get(ASK_TOOL)
+        self.max_queries, self.max_images, self.max_side = (
+            int(block[k]) for k in ("max_queries", "max_images_per_query", "max_image_side"))
+
+    def run(self, job, cancel, report):
+        return {"answers": [{"answer": "mock answer"} for _ in job.args["queries"]], "load_s": 0.0,
+                "gpu_memory_mib": None, "gpu_memory_released": None}
+
+
 class ContractHarness:
     def __init__(self, cfg, run_dir: Path, repo) -> None:
         self.cfg, self.run_dir = cfg, Path(run_dir)
@@ -116,6 +130,7 @@ class ContractHarness:
         self.queue = JobQueue(run_dir, threading.Lock(), wait_cap_s=5.0)
         self.queue.register(_MockCaption())
         self.queue.register(_MockLocate())
+        self.queue.register(_MockBatchedAsk(cfg))
 
     @property
     def socket_dir(self) -> Path:
@@ -129,7 +144,7 @@ class ContractHarness:
         register_job_tools(mcp, kit, self.queue)
         register_caption_tool(mcp, kit, self.queue)
         register_locate_tool(mcp, kit, self.queue)
-        register_ask_tool(mcp, kit, MockAsk())
+        register_batched_ask_tool(mcp, kit, self.queue)
         register_knowledge_tool(mcp, kit)
         store = CallStore(self.run_dir, audit_patterns=self.cfg.get("isolation.audit_patterns") or [])
         gateway = create_gateway_app(registry=self.registry, store=store,

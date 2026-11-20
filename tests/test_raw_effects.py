@@ -34,8 +34,6 @@ PERMANENT = {
         'Loop._failed records the error and the decision',
     'loop.py::Loop._ensure_root: except KeyError':
         'no root yet: the root.how decision records it',
-    'tools/ask.py::finish_reason: except (KeyError, IndexError, TypeError, AttributeError)':
-        'no finish reason in the reply, which its llm.try span holds',
     'monitor.py::_descends_from: except psutil.Error':
         'the process ended: not a kernel process on that GPU',
     'monitor.py::process_memory: except (OSError, psutil.Error)':
@@ -74,6 +72,8 @@ PERMANENT = {
         'no boot id on this host',
     'telemetry/writer.py::_task: except RuntimeError':
         'no event loop in this thread',
+    'tools/batched_ask.py::submit: .submit':
+        'JobQueue.submit, not a pool',
     'tools/captioner.py::submit: .submit':
         'JobQueue.submit, not a pool',
     'tools/gpu_jobs.py::GpuJob.submit: .submit':

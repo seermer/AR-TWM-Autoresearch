@@ -213,15 +213,15 @@ def siblings_section(siblings: list[dict], describe, scores: bool) -> str:
         *[describe(n) for n in shown]])
 
 
-def subphases_section(subphases: list[dict]) -> str:
-    """This node's earlier subphases."""
-    if not subphases:
+def earlier_section(phases: list[dict]) -> str:
+    """This node's earlier improve_recipe phases."""
+    if not phases:
         return ""
-    lines = ["## Earlier subphases on this node",
+    lines = ["## Earlier improve_recipe phases of this node",
              "Oldest first; each one's /workspace is at its path, read-only, without its staging. The clips they "
              "added are in the pool, and are trained only if the data commit trained at the end holds them. Each "
              "one's snapshot is the one its planner handed on to build on."]
-    for p in subphases:
+    for p in phases:
         snap, shown = p.get("snapshot"), "no data commit or recipe"
         if snap:
             recipe = ", ".join(f"{k} {v}" for k, v in (snap["recipe"] or {}).items()) or "all base values"
@@ -231,8 +231,16 @@ def subphases_section(subphases: list[dict]) -> str:
     return "\n\n".join(lines)
 
 
-def _node_and_recipe(ctx, scratch: str, kept: bool = False) -> list[str]:
-    """This node's facts for the data roles."""
+PHASE_END = ("- This phase ends when you call submit_result. With `train` true, you say the data is enough for "
+             "training: the node trains the data commit and recipe of the snapshot you name. With `train` false, you "
+             "say the node needs more data: the improve_recipe phase runs again. The data commit of the snapshot you "
+             "name is kept, and the next phase can include it and add new clips of its own, up to the full limit. "
+             "The next phase starts new conversations with an empty /workspace; this phase's files are under "
+             "/earlier/<n>/ and its summary is in the context.")
+
+
+def _node_and_recipe(ctx, scratch: str, kept: bool = False, more: tuple = ()) -> list[str]:
+    """This node's facts for the data roles; `more`: further lines about this node."""
     guide = ctx.recipe_guide or {}
     keys = [[k, r.get("type"), f"{'>' if r.get('min_exclusive') else '>='} {r['min']:g}" if "min" in r else None,
              (guide.get(k) or {}).get("base"),
@@ -245,12 +253,8 @@ def _node_and_recipe(ctx, scratch: str, kept: bool = False) -> list[str]:
             f"- Node id: {ctx.node_id}",
             f"- Training GPUs: {ctx.n_gpus}",
             f"- Parent data commit: {ctx.parent_data_commit or 'none (the parent is the root)'}",
-            _pool(ctx),
-            "- Subphases: this node's work can span several subphases. One ends when the planner submits the result "
-            "with submit_result: the node then trains the data commit and recipe of the snapshot it names, or the work "
-            "goes on in a new subphase, where every role starts a new conversation from this context with an empty "
-            "/workspace and a summary of each earlier subphase"]),
-        subphases_section(ctx.earlier_subphases),
+            _pool(ctx), *more]),
+        earlier_section(ctx.earlier_phases),
         skill_section(ctx.target_skill),
         folders_section(ctx.folders, scratch, kept),
         "## Recipe\n\nTunable keys, with the base recipe's and the parent's values:\n\n"
@@ -264,10 +268,17 @@ def _join(sections) -> str:
     return "\n\n".join(s for s in sections if s)
 
 
+def _earlier_nodes(ctx) -> list[str]:
+    return [best_section(ctx.archive), siblings_section(ctx.siblings, data_node, scores=True),
+            lineage_section(ctx.lineage, data_node, scores=True)]
+
+
 def recipe_planner_context(ctx, scratch: str) -> str:
-    return _join([*_node_and_recipe(ctx, scratch), best_section(ctx.archive),
-                  siblings_section(ctx.siblings, data_node, scores=True),
-                  lineage_section(ctx.lineage, data_node, scores=True)])
+    return _join([*_node_and_recipe(ctx, scratch, more=(PHASE_END,)), *_earlier_nodes(ctx)])
+
+
+def researcher_context(ctx, scratch: str) -> str:
+    return _join([*_node_and_recipe(ctx, scratch, kept=True), *_earlier_nodes(ctx)])
 
 
 def data_engineer_context(ctx, scratch: str) -> str:

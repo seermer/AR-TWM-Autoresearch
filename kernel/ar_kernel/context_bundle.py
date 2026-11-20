@@ -36,12 +36,12 @@ FOLDERS = {
     "improve_recipe": {
         "/workspace": "writable; when a submitted result does not train, the work goes on with an empty one and "
                       "this one under /earlier/<n>; later nodes see it under /nodes/<this node>/attempts/",
-        "/earlier/<n>/": "read-only, when there are any: the /workspace at the end of each earlier subphase of this "
-                         "node, without its staging, n = 1 the oldest; a file written there as /workspace/<p> is "
+        "/earlier/<n>/": "read-only, when there are any: the /workspace at the end of each earlier improve_recipe "
+                         "phase of this node, without its staging, n = 1 the oldest; a file written there as /workspace/<p> is "
                          "now at /earlier/<n>/<p>. Kernel tools cannot read it; copy a file into /workspace to pass it to one",
         "/workspace/staging": "what goes to and comes from kernel tools: downloads (hf/), GPU job outputs "
                               "(annotations/, rollouts/, images/), result files (results/), clips copied from the pool "
-                              "(pool_clips/) and the candidates "
+                              "(pool_clips/), and the candidates "
                               "you stage for data_ingest, which copies them into the archive. A separate mount: a hard link "
                               "between it and the rest of /workspace fails, so copy or move. Not kept after the "
                               "result is submitted",
@@ -54,6 +54,8 @@ FOLDERS = {
         "/agent": "the agent's code, writable in this phase",
         "/code": "read-only: the parent's code, which is the code running you",
         "/workspace": "scratch for this phase, writable",
+        "/workspace/staging": "what comes from kernel tools: GPU job outputs, result files (results/), and snapshot code "
+                              "(snapshots/)",
         **_SHARED}}
 
 
@@ -142,23 +144,23 @@ def build_edit_context(*, conn, run_dir: Path, repo, parent_id: str, dry_run: bo
                        dry_run=dry_run, folders=FOLDERS["edit_self"])
 
 
-def continued_subphases(conn, node: str) -> list[dict]:
-    """The node's finished improve_recipe subphases (attempts that continued), oldest first."""
+def continued_phases(conn, node: str) -> list[dict]:
+    """The node's improve_recipe attempts that continued, oldest first."""
     return [{"attempt": a["idx"], **a["detail"]} for a in NodeStore(conn).attempts(node, "improve_recipe")
             if a["outcome"] == "continued"]
 
 
-def _earlier_subphase(conn, run_dir: Path, node: str, n: int, subphase: dict) -> dict:
-    snap = recipe_snapshot(run_dir, node, "improve_recipe", subphase["attempt"], subphase["snapshot_id"])
+def _earlier_phase(conn, run_dir: Path, node: str, n: int, phase: dict) -> dict:
+    snap = recipe_snapshot(run_dir, node, "improve_recipe", phase["attempt"], phase["snapshot_id"])
     clips = conn.execute("SELECT COUNT(*) FROM clips WHERE ingested_by=? AND attempt=?",
-                         (node, subphase["attempt"])).fetchone()[0]
-    return {"path": f"/earlier/{n}", "summary": subphase["summary"],
+                         (node, phase["attempt"])).fetchone()[0]
+    return {"path": f"/earlier/{n}", "summary": phase["summary"],
             "snapshot": {k: snap[k] for k in ("data_commit", "recipe", "rationale")} if snap["has_result"] else None,
             "clips_ingested": clips}
 
 
 def build_recipe_context(*, cfg, conn, run_dir: Path, repo, node_id: str, parent_id: str, n_gpus: int,
-                         tools: list[str], dry_run: bool = False, subphases: list[dict] = ()) -> RecipeContext:
+                         tools: list[str], dry_run: bool = False, earlier: list[dict] = ()) -> RecipeContext:
     parent = NodeStore(conn).get(parent_id)
     pool = pool_clips(conn)
     recipe_path = _node_file(run_dir, parent_id, "recipe.yaml")
@@ -179,7 +181,7 @@ def build_recipe_context(*, cfg, conn, run_dir: Path, repo, node_id: str, parent
                        for k in sorted(TUNABLE_KEYS)},
         lora_allowlist=[list(p) for p in cfg.get("train.lora_allowlist")],
         n_gpus=n_gpus, tools=list(tools), new_clips_per_commit=int(cfg.get("improve_recipe.new_clips_per_commit")),
-        earlier_subphases=[_earlier_subphase(conn, run_dir, node_id, n, s) for n, s in enumerate(subphases, 1)])
+        earlier_phases=[_earlier_phase(conn, run_dir, node_id, n, p) for n, p in enumerate(earlier, 1)])
 
 
 def write_bundle(ctx, dest: Path, censor: list[str] = (), roots=()) -> Path:

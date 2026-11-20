@@ -10,6 +10,7 @@ cffi==2.1.1
 charset-normalizer==3.5.1
 click==8.5.0
 cryptography==50.0.1
+ddgs==9.16.1
 distro==1.9.0
 execnet==2.1.2
 fastapi==0.141.1
@@ -55,6 +56,7 @@ ormsgpack==1.12.2
 pandas==3.0.6
 pillow==12.3.0
 pluggy==1.6.0
+primp==2.0.1
 psutil==7.2.2
 pycparser==3.0
 pydantic-core==2.46.5

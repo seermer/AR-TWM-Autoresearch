@@ -1,6 +1,6 @@
 ---
 name: large_files
-description: Use when a file or command output is too large to read whole, for example transcripts, training logs, context.json, JSON or CSV annotations.
+description: Use when a file or command output is too large to read whole, for example transcripts, training logs, context.json, and JSON or CSV annotations.
 ---
 
 # Reading large files
