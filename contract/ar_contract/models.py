@@ -58,7 +58,7 @@ class RecipeResult(_Result):
     summary: str = Field(min_length=1, max_length=SUMMARY_CHARS,
                          description="when training: everything this node tested and built, the change it was "
                                      "expected to cause, and why this snapshot; stored with the node and shown to later "
-                                     "nodes. When not training: the idea, what was done and found, and what is left; "
+                                     "nodes. When not training: what this node is testing, what was done and found, and what is left; "
                                      "shown when the work goes on")
 
 

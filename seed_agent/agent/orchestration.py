@@ -254,9 +254,9 @@ async def snapshot(session, args: dict) -> str:
 
 class DataPlan(BaseModel):
     """Brief the data engineer. It builds what the plan says and returns the snapshot id of its work and its report. It keeps its conversation across calls."""
-    hypothesis: str = plan_text("one or two sentences", "the one data idea this node tests, and what in "
-                                "earlier nodes suggests it", min_length=1)
-    expected_change: str = plan_text("a sentence", "which metrics or groups should move, and in which direction",
+    hypothesis: str = plan_text("a short paragraph", "what this node tests, and what in earlier nodes "
+                                "suggests it", min_length=1)
+    expected_change: str = plan_text("a short paragraph", "which metrics or groups should move, and in which direction",
                                      min_length=1)
     data: str = plan_text("a short paragraph", "what the training set should contain and where it comes from "
                           "(sources you checked exist); not the steps to build it", min_length=1)
@@ -337,13 +337,13 @@ async def run_task(ctx: RecipeContext) -> RecipeResult:
 
 class EditPlan(BaseModel):
     """Brief the coder. It changes /agent as the plan says and returns the snapshot id of its work and its report. It keeps its conversation across calls."""
-    problem: str = plan_text("one or two sentences", "where the agent system made its roles waste effort, lack a "
+    problem: str = plan_text("a short paragraph", "where the agent system made its roles waste effort, lack a "
                              "capability, or lose information", min_length=1)
     evidence: str = plan_text("a short paragraph", "where it shows: nodes, transcript files, process lines",
                               min_length=1)
     mechanism: str = plan_text("a short paragraph", "what should change in the agent system and in which "
-                               "component, as intent; not the code or the text to write", min_length=1)
-    check: str = plan_text("a sentence", "what a later reader of the process lines and transcripts would see if "
+                               "components, as intent; not the code or the text to write", min_length=1)
+    check: str = plan_text("a short paragraph", "what a later reader of the process lines and transcripts would see if "
                            "it worked", min_length=1)
     constraints: str = plan_text("optional", "what the coder must keep or must not do, if anything", default="")
 
