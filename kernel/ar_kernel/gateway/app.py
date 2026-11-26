@@ -111,12 +111,14 @@ class Upstream:
     otherwise the provider (or the kernel's own settings) is failing, and it is waited out the same way."""
 
     def __init__(self, base_url: str | None, api_key: str, *, timeout_s: float, wait_s: float,
-                 effort: str | None = None, transport: httpx.AsyncBaseTransport | None = None,
+                 effort: str | None = None, max_tokens: int | None = None,
+                 transport: httpx.AsyncBaseTransport | None = None,
                  sleep=asyncio.sleep) -> None:
         # Used as given; the endpoint path ("/chat/completions", "/responses") is appended.
         # Providers differ: OpenAI's base includes "/v1", others have no version segment.
         self._base = (base_url or DEFAULT_BASE_URL).rstrip("/")
         self.effort = effort          # reasoning effort forced on every forwarded request
+        self.max_tokens = max_tokens  # output token limit forced on every forwarded request
         self._headers = {"Authorization": f"Bearer {api_key}"}
         self._timeout = timeout_s
         self._wait_s = float(wait_s)
@@ -126,19 +128,26 @@ class Upstream:
 
     @classmethod
     def from_env(cls, environ: Mapping[str, str], **kwargs) -> "Upstream":
-        """OPENAI_BASE_URL, OPENAI_API_KEY, OPENAI_EFFORT (empty -> not enforced); `kwargs`
-        go to the constructor (timeout_s, wait_s, ...)."""
+        """OPENAI_BASE_URL, OPENAI_API_KEY, OPENAI_EFFORT, OPENAI_MAX_TOKENS (empty -> not enforced);
+        `kwargs` go to the constructor (timeout_s, wait_s, ...)."""
+        max_tokens = environ.get("OPENAI_MAX_TOKENS")
         return cls(environ.get("OPENAI_BASE_URL"), environ.get("OPENAI_API_KEY", ""),
-                   effort=environ.get("OPENAI_EFFORT") or None, **kwargs)
+                   effort=environ.get("OPENAI_EFFORT") or None,
+                   max_tokens=int(max_tokens) if max_tokens else None, **kwargs)
 
     def enforce(self, path: str, body: dict) -> dict:
-        """`body` with the configured reasoning effort, overriding whatever the agent sent."""
-        if not self.effort:
-            return body
-        if path == "/chat/completions":
-            return {**body, "reasoning_effort": self.effort}
-        reasoning = body.get("reasoning") if isinstance(body.get("reasoning"), dict) else {}
-        return {**body, "reasoning": {**reasoning, "effort": self.effort}}
+        """`body` with the configured reasoning effort and output limit, overriding whatever the agent sent."""
+        chat = path == "/chat/completions"
+        if self.effort and chat:
+            body = {**body, "reasoning_effort": self.effort}
+        elif self.effort:
+            reasoning = body.get("reasoning") if isinstance(body.get("reasoning"), dict) else {}
+            body = {**body, "reasoning": {**reasoning, "effort": self.effort}}
+        if self.max_tokens and chat:
+            body = {**{k: v for k, v in body.items() if k != "max_tokens"}, "max_completion_tokens": self.max_tokens}
+        elif self.max_tokens:
+            body = {**body, "max_output_tokens": self.max_tokens}
+        return body
 
     async def _send(self, client: httpx.AsyncClient, path: str, body: dict) -> tuple[int, dict]:
         with telemetry.span("llm.try", {"url": self._base + path}) as sp:
@@ -278,7 +287,8 @@ def create_gateway_app(*, registry, store: CallStore, allowed_models: set[str],
                 return r
         if not mock:
             # each step records what it changed: the request's raw text and these rebuild what is forwarded
-            with telemetry.span("llm.enforce", {"effort": upstream.effort}) as step:
+            with telemetry.span("llm.enforce", {"effort": upstream.effort,
+                                                "max_tokens": upstream.max_tokens}) as step:
                 before, body = body, upstream.enforce(upstream_path, body)
                 step.output = changes(before, body)
         with telemetry.span("llm.censor") as step:

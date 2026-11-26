@@ -292,12 +292,12 @@ def test_revoking_a_token_drops_its_linking_state_in_the_store(tmp_path):
     assert reg.lookup(caller.token) is None
 
 
-def _make_with_effort(tmp_path, effort, handler=_ok):
+def _make_with_effort(tmp_path, effort, handler=_ok, max_tokens=None):
     reg, store, seen = TokenRegistry(), CallStore(tmp_path), []
     caller = reg.issue(node="n1", phase="edit_self", attempt=1, workspace_host=tmp_path,
                        staging_host=tmp_path)
     up = _upstream_that(handler, seen)
-    up.effort = effort
+    up.effort, up.max_tokens = effort, max_tokens
     app = create_gateway_app(registry=reg, store=store, allowed_models={"gpt-x"}, upstream=up,
                              mocks=MockBook.default())
     return TestClient(app), caller, seen
@@ -328,6 +328,22 @@ def test_gateway_forwards_the_agent_effort_when_none_is_configured(tmp_path):
 
 
 
+def test_gateway_enforces_the_configured_output_limit(tmp_path):
+    client, caller, seen = _make_with_effort(tmp_path, None, max_tokens=32000)
+    _post(client, caller.token, {"model": "gpt-x", "max_tokens": 10, "messages": [{"role": "user", "content": "hi"}]},
+          path="/v1/chat/completions")
+    _post(client, caller.token, {"model": "gpt-x", "input": "hi", "max_output_tokens": 10})
+    assert "max_tokens" not in seen[0] and seen[0]["max_completion_tokens"] == 32000
+    assert seen[1]["max_output_tokens"] == 32000
+
+
+def test_gateway_sets_no_output_limit_when_none_is_configured(tmp_path):
+    client, caller, seen = _make_with_effort(tmp_path, None)
+    _post(client, caller.token, {"model": "gpt-x", "messages": [{"role": "user", "content": "hi"}]},
+          path="/v1/chat/completions")
+    assert not {"max_tokens", "max_completion_tokens", "max_output_tokens"} & set(seen[0])
+
+
 def test_a_non_object_reasoning_field_is_replaced_not_a_crash(tmp_path):
     client, caller, seen = _make_with_effort(tmp_path, "low")
     r = _post(client, caller.token, {"model": "gpt-x", "input": "hi", "reasoning": "high"})
@@ -335,11 +351,11 @@ def test_a_non_object_reasoning_field_is_replaced_not_a_crash(tmp_path):
 
 def test_upstream_from_env():
     up = Upstream.from_env({"OPENAI_BASE_URL": "https://llm.example", "OPENAI_API_KEY": "sk-x",
-                            "OPENAI_EFFORT": "low"}, timeout_s=5, wait_s=1)
-    assert (up._base, up._headers, up.effort) == ("https://llm.example",
-                                                  {"Authorization": "Bearer sk-x"}, "low")
-    up = Upstream.from_env({"OPENAI_EFFORT": ""}, timeout_s=5, wait_s=1)
-    assert (up._base, up.effort) == ("https://api.openai.com/v1", None)
+                            "OPENAI_EFFORT": "low", "OPENAI_MAX_TOKENS": "32000"}, timeout_s=5, wait_s=1)
+    assert (up._base, up._headers, up.effort, up.max_tokens) == ("https://llm.example",
+                                                                 {"Authorization": "Bearer sk-x"}, "low", 32000)
+    up = Upstream.from_env({"OPENAI_EFFORT": "", "OPENAI_MAX_TOKENS": ""}, timeout_s=5, wait_s=1)
+    assert (up._base, up.effort, up.max_tokens) == ("https://api.openai.com/v1", None, None)
 
 
 def test_mock_mode_serves_chat_completions(tmp_path):

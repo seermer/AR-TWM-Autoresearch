@@ -92,6 +92,7 @@ OPENAI_API_KEY=<your LLM API key>
 OPENAI_BASE_URL=<provider base URL, e.g. https://api.openai.com/v1>
 OPENAI_MODEL=<model name as the provider spells it>
 OPENAI_EFFORT=<reasoning effort the provider accepts, e.g. high; empty = not set>
+OPENAI_MAX_TOKENS=<output token limit per reply, reasoning included; empty = the provider's default>
 
 # Optional. With a key, the six VLM metrics are answered by that API (VLM_API_URL, VLM_MODEL_NAME).
 # Empty: a local server of the captioner's model answers them instead (step 4). Both work, but
