@@ -4,6 +4,9 @@ gpus:
   num_gpus: 8
 host:
   ram_gib: 704                    # scripts/sbatch_run.sh asks for --mem=768G
+improve_recipe:
+  new_clips_per_commit: 120      # new clips an improve_recipe data commit may hold
+  max_phases: 4                  # from this attempt on, a result that does not train trains the last valid one
 train:
   base_recipe: configs/base_recipe_h100.yaml
 eval:
