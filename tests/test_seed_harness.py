@@ -264,6 +264,14 @@ def test_a_call_with_unparsable_arguments_is_answered_and_the_run_goes_on():
     assert log["prompts"][1][-1] == messages[2]
 
 
+def test_a_call_cut_off_at_the_output_limit_says_so():
+    bad = AIMessage(content="", response_metadata={"finish_reason": "length"}, invalid_tool_calls=[
+        {"name": "add", "args": '{"a": 1', "id": "c1", "error": None, "type": "invalid_tool_call"}])
+    [error] = _tool_results([bad, _ai("recovered")], TOOLS)
+    assert error["content"] == ("Error: add was not run: the reply reached the output limit before its "
+                                "arguments were complete.")
+
+
 # ---- compaction ----
 
 def _compacting(script, monkeypatch, history=None):

@@ -20,7 +20,7 @@ from pydantic import BaseModel, Field
 from .briefing import (coder_context, data_engineer_context, edit_planner_context, edit_reviewer_context,
                        recipe_planner_context, recipe_reviewer_context, researcher_context)
 from .entry import AGENT_ROOT, BRIEF_CHARS, COMPACT_AT, CONTEXT_WINDOW, MAX_ROUNDS, MODEL, WORKSPACE
-from .harness import CONTINUATION, Guard, bind, remove_tree, run_loop, summarize
+from .harness import CONTINUATION, Guard, bind, cut_off, remove_tree, run_loop, summarize
 from .tools import kernel_tools, local_tools, result_text
 
 AGENT_PKG = Path(__file__).resolve().parent
@@ -29,6 +29,7 @@ GUARD_DIR = str(Path(WORKSPACE) / "staging" / ".guard")
 PLAN_FIELD_CHARS = 4000                       # chars per plan field
 REMIND = ("Your last message made no tool call, which ends your turn. Keep working with the tools; when the "
           "work is done, call {tool}. Nothing is recorded unless you call {tool}.")
+REMIND_CUT = "Your last message was cut off at the output limit."
 REMINDERS = 4
 EDIT_KERNEL_TOOLS = {"batched_ask", "job_status", "job_wait", "job_cancel", "read_knowledge"}
 
@@ -93,7 +94,8 @@ class Role:
         self.messages.append(HumanMessage(content=briefing if len(self.messages) else self.pinned))
         for k in range(REMINDERS + 1):
             if k:
-                self.messages.append(HumanMessage(content=REMIND.format(tool=self.submit)))
+                remind = REMIND_CUT if cut_off(self.messages[-1]) else REMIND.format(tool=self.submit)
+                self.messages.append(HumanMessage(content=remind))
             self.messages = await run_loop(self.model, self.tools, self.system, self.messages, role=self.name,
                                            compact_at=COMPACT_AT, context_window=CONTEXT_WINDOW,
                                            guard=self.guard, compact=self.compact)

@@ -164,9 +164,16 @@ async def run_tool(tools: dict[str, BaseTool], call: dict, role: str, guard: Gua
     return ToolMessage(spill(role, name, call["args"], content), name=name, tool_call_id=call["id"], status=status)
 
 
-def unparsable(call: dict) -> ToolMessage:
-    return ToolMessage(f"Error: {call['name']} was not run: its arguments are not valid JSON.",
-                       name=call["name"] or "", tool_call_id=call["id"], status="error")
+def cut_off(message) -> bool:
+    """Whether a reply stopped at the output limit."""
+    return message.response_metadata.get("finish_reason") == "length"
+
+
+def unparsable(call: dict, cut: bool) -> ToolMessage:
+    why = ("the reply reached the output limit before its arguments were complete" if cut else
+           "its arguments are not valid JSON")
+    return ToolMessage(f"Error: {call['name']} was not run: {why}.", name=call["name"] or "",
+                       tool_call_id=call["id"], status="error")
 
 
 async def run_batch(tools: dict[str, BaseTool], calls: list[dict], role: str,
@@ -218,6 +225,6 @@ async def run_loop(model, tools: list[BaseTool], system: str | None, messages: l
         if not tools or not (reply.tool_calls or reply.invalid_tool_calls):
             return messages
         results, submitted = await run_batch(by_name, reply.tool_calls, role, guard)
-        messages += results + [unparsable(c) for c in reply.invalid_tool_calls]
+        messages += results + [unparsable(c, cut_off(reply)) for c in reply.invalid_tool_calls]
         if submitted:
             return messages

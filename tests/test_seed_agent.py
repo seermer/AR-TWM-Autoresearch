@@ -209,7 +209,10 @@ class FakeModel:
         self.seen.append((self.role, list(messages)))
         if isinstance(self.replies[self.role][0], Exception):
             raise self.replies[self.role].pop(0)
-        text, calls = self.replies[self.role].pop(0)
+        reply = self.replies[self.role].pop(0)
+        if isinstance(reply, AIMessage):
+            return reply
+        text, calls = reply
         return AIMessage(content=text, tool_calls=[{"name": n, "args": a, "id": f"c{uuid.uuid4().hex[:6]}",
                                                     "type": "tool_call"} for n, a in calls])
 
@@ -266,6 +269,17 @@ def test_a_role_that_never_submits_is_reminded_four_times_then_raises(orch):
     with pytest.raises(o.NoSubmission, match="coder ended its turn without calling submit_coder, after 4 reminders"):
         asyncio.run(role.run("task"))
     assert [m.content for m in seen[-1][1] if m.type == "human"][1:] == [o.REMIND.format(tool="submit_coder")] * 4
+
+
+def test_a_reply_cut_off_at_the_output_limit_is_reminded_of_that(orch):
+    from langchain_core.messages import AIMessage
+    o, replies, seen = orch
+    replies["coder"] = [AIMessage(content="", response_metadata={"finish_reason": "length"}), ("I am done", []),
+                        ("", [("submit_coder", {"report": "r"})])]
+    role = o.Role("coder", lambda scratch: "C", [], "submit_coder", Schema.Report)
+    assert asyncio.run(role.run("task")) == {"report": "r"}
+    assert [m.content for m in seen[-1][1] if m.type == "human"][1:] == [
+        "Your last message was cut off at the output limit.", o.REMIND.format(tool="submit_coder")]
 
 
 def test_a_check_refuses_a_submission_or_adds_to_it(orch):
