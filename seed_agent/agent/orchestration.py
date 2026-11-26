@@ -106,7 +106,8 @@ class Role:
         last = self.messages[-1]
         if last is self._compacted_tail:
             return
-        pending = isinstance(last, HumanMessage) or isinstance(last, AIMessage) and last.tool_calls
+        calls = isinstance(last, AIMessage) and bool(last.tool_calls or last.invalid_tool_calls)
+        pending = isinstance(last, HumanMessage) or calls
         history, kept = (self.messages[:-1], [last]) if pending else (self.messages, [])
         head = [SystemMessage(content=self.system)] if self.system is not None else []
         summary = await summarize(self.model, bind(self.model, self.tools), self.tools, [*head, *history])

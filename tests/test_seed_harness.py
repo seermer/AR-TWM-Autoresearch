@@ -254,6 +254,16 @@ def test_a_delegate_call_ends_its_batch_but_not_the_run():
     assert len(log["prompts"]) == 2 and messages[-1]["content"] == "read it"
 
 
+def test_a_call_with_unparsable_arguments_is_answered_and_the_run_goes_on():
+    bad = AIMessage(content="", invalid_tool_calls=[
+        {"name": "add", "args": '{"a": 1', "id": "c1", "error": None, "type": "invalid_tool_call"}])
+    messages, log = asyncio.run(_run(_Ours, [bad, _ai("recovered")], TOOLS, None, [HumanMessage("x")]))
+    assert [m["type"] for m in messages] == ["human", "ai", "tool", "ai"]
+    assert (messages[2]["tool_call_id"], messages[2]["status"]) == ("c1", "error")
+    assert messages[2]["content"] == "Error: add was not run: its arguments are not valid JSON."
+    assert log["prompts"][1][-1] == messages[2]
+
+
 # ---- compaction ----
 
 def _compacting(script, monkeypatch, history=None):
@@ -300,6 +310,8 @@ def test_compaction_falls_back_to_tool_choice_none(monkeypatch):
 @pytest.mark.parametrize("last,preserved", [
     (HumanMessage("pending briefing"), True),
     (_ai("text", [("add", {"a": 1, "b": 2}, "c1")]), True),
+    (AIMessage(content="", invalid_tool_calls=[
+        {"name": "add", "args": "{", "id": "c1", "error": None, "type": "invalid_tool_call"}]), True),
     (ToolMessage("3", tool_call_id="c1"), False),
     (_ai("ordinary response"), False),
 ])

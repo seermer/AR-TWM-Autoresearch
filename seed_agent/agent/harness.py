@@ -164,6 +164,11 @@ async def run_tool(tools: dict[str, BaseTool], call: dict, role: str, guard: Gua
     return ToolMessage(spill(role, name, call["args"], content), name=name, tool_call_id=call["id"], status=status)
 
 
+def unparsable(call: dict) -> ToolMessage:
+    return ToolMessage(f"Error: {call['name']} was not run: its arguments are not valid JSON.",
+                       name=call["name"] or "", tool_call_id=call["id"], status="error")
+
+
 async def run_batch(tools: dict[str, BaseTool], calls: list[dict], role: str,
                     guard: Guard | None) -> tuple[list[ToolMessage], bool]:
     """Returns (results, whether a submit was accepted)."""
@@ -188,7 +193,7 @@ async def summarize(model, bound, tools: list[BaseTool], prompt: list[AnyMessage
     """The compaction summary."""
     prompt = [*prompt, HumanMessage(content=COMPACT_PROMPT.read_text())]
     reply = await bound.ainvoke(prompt)
-    if reply.tool_calls and not reply.text.strip():
+    if (reply.tool_calls or reply.invalid_tool_calls) and not reply.text.strip():
         reply = await (model.bind_tools(tools, tool_choice="none") if tools else model.bind()).ainvoke(prompt)
     if not reply.text.strip():
         raise RuntimeError("compaction produced no summary")
@@ -210,9 +215,9 @@ async def run_loop(model, tools: list[BaseTool], system: str | None, messages: l
         messages.append(reply)
         if compact and reply.usage_metadata and reply.usage_metadata["total_tokens"] >= compact_at * context_window:
             await compact()
-        if not tools or not reply.tool_calls:
+        if not tools or not (reply.tool_calls or reply.invalid_tool_calls):
             return messages
         results, submitted = await run_batch(by_name, reply.tool_calls, role, guard)
-        messages += results
+        messages += results + [unparsable(c) for c in reply.invalid_tool_calls]
         if submitted:
             return messages
