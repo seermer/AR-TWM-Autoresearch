@@ -93,6 +93,7 @@ DECISIONS = {
     "train.nonfinite": ("train", "the trained LoRA's tensors checked for NaN or inf"),
     "eval.score": ("eval", "a WBench report: scored, or refused as incomplete, non-finite or over the wrong cases"),
     "phase.result": ("agent", "an agent phase's result.json: accepted, or failed with the reason"),
+    "phase.limit": ("agent", "an improve_recipe attempt at the phase limit: the snapshot the node trains"),
 }
 
 ALERTS = {

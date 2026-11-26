@@ -117,7 +117,7 @@ def test_the_edit_digest_shows_how_runs_went_and_no_score():
                  "(/nodes/n2/transcripts/improve_recipe-1/01-recipe_planner.jsonl); snapshots: s1, s2; result: s2",
                  "- Kernel tool calls (errors): data_ingest 9 (4)", "- GPU jobs: 2 run, 1 failed",
                  "- Ingest: 5 accepted, 4 rejected; 4x moving clips need poses",
-                 "- Failed attempts: edit_self 1 failed\n", "- improve_recipe attempts that did not train, their work going on in a later attempt: 1\n"):
+                 "- Failed attempts: edit_self 1 failed\n", "- improve_recipe attempts that submitted their work for a later phase: 1\n"):
         assert line in text, line
     assert "rounds" not in text and "compactions" not in text and "Local tool" not in text
 
@@ -125,23 +125,28 @@ def test_the_edit_digest_shows_how_runs_went_and_no_score():
 def test_the_data_roles_see_the_earlier_phases_and_only_the_planner_how_this_one_ends():
     from agent.briefing import (data_engineer_context, recipe_planner_context, recipe_reviewer_context,
                                 researcher_context)
-    earlier = [{"path": "/earlier/1", "summary": "built the walking set", "clips_ingested": 40,
+    earlier = [{"path": "/earlier/1", "summary": "built the walking set", "clips_ingested": 40, "snapshot_id": "e1",
                 "snapshot": {"data_commit": "dc1", "recipe": {"optimizer.lr": 1e-5}, "rationale": "fits"}},
-               {"path": "/earlier/2", "summary": "checked captions", "clips_ingested": 0, "snapshot": None}]
-    ends = "- This phase ends when you call submit_result. With `train` true, you say the data is enough for training"
+               {"path": "/earlier/2", "summary": "checked captions", "clips_ingested": 0, "snapshot_id": "e2",
+                "snapshot": None}]
+    ends = "- This phase ends when you call submit_result. With `train` false, you submit this phase's work"
     for build in (recipe_planner_context, data_engineer_context, recipe_reviewer_context, researcher_context):
         text = build(_recipe_ctx(new_clips_per_commit=100, earlier_phases=earlier, lineage=_data_lineage(2)), "/s")
         assert (ends in text) == (build is recipe_planner_context)
         assert "subphase" not in text.lower() and "Data commits:" not in text
         assert text.index("## This node") < text.index("## Earlier improve_recipe phases of this node") < text.index("## Folders")
         for line in ("### /earlier/1\n- Summary: built the walking set\n- Clips added: 40\n"
-                     "- Snapshot: data commit dc1, recipe optimizer.lr 1e-05; rationale: fits",
+                     "- Snapshot e1: data commit dc1, recipe optimizer.lr 1e-05; rationale: fits",
                      "### /earlier/2\n- Summary: checked captions\n- Clips added: 0\n"
-                     "- Snapshot: no data commit or recipe"):
+                     "- Snapshot e2: no data commit or recipe"):
             assert line in text, line
         assert ("## Lineage" in text) == (build in (recipe_planner_context, researcher_context))
     planner = recipe_planner_context(_recipe_ctx(), "/s")
-    assert "the next phase can include it and add new clips of its own, up to the full limit." in planner
+    assert "or build on it. With `train` true" in planner
+    for build in (recipe_planner_context, data_engineer_context, recipe_reviewer_context, researcher_context):
+        assert ("- A data commit can add at most 100 new clips. A later phase can include a commit earlier phases "
+                "submitted and add up to 100 more new clips, and this can repeat for multiple phases within this "
+                "node.") in build(_recipe_ctx(new_clips_per_commit=100), "/s")
     assert "## Earlier improve_recipe phases" not in planner
     assert "kept with /workspace" in researcher_context(_recipe_ctx(), "/s")
 
@@ -310,7 +315,7 @@ def test_a_build_hands_back_and_a_review_is_a_separate_call_on_a_snapshot_handed
     caller = lambda: FakeRole([], [])
     build = o.agent_tool("coder", o.EditPlan, o.build(builder, handbacks), caller=caller)
     review = o.agent_tool("edit_reviewer", o.ReviewRequest,
-                          o.review(reviewer, handbacks, asynced(lambda h: f"REVIEW {h['snapshot_id']} {h['plan'][:6]}")), caller=caller,
+                          o.review(reviewer, o.handed_back(handbacks), asynced(lambda h: f"REVIEW {h['snapshot_id']} {h['plan'][:6]}")), caller=caller,
                           check=o.handed_back(handbacks))
     plan = dict(problem="p", evidence="e", mechanism="m", check="c")
     assert json.loads(asyncio.run(build.ainvoke(plan))) == {"snapshot_id": "s0", "report": "r0"}
@@ -324,7 +329,11 @@ def test_a_build_hands_back_and_a_review_is_a_separate_call_on_a_snapshot_handed
     assert out == {"verdict": "falls_short", "findings": "f"}
     assert log[2] == ("edit_reviewer", "REVIEW s0 <plan>\n\n<focus>\nthe prompts\n</focus>") and reviewers[0].closed
     asyncio.run(review.ainvoke({"snapshot_id": "s1"}))
-    assert log[3] == ("edit_reviewer", "REVIEW s1 <plan>") and len(reviewers) == 2     # a new reviewer, no focus
+    assert log[3] == ("edit_reviewer", "REVIEW s1 <earli") and len(reviewers) == 2     # a new reviewer, no focus
+    assert "earlier_plan" not in handbacks[0]["plan"]
+    first, current = handbacks[1]["plan"].split("\n\n")
+    assert first.startswith("<earlier_plan>\n") and first.endswith("\n</earlier_plan>")
+    assert current.startswith("<plan>\n") and current.endswith("\n</plan>")
     assert build.metadata == {"ends_batch": True} and build.name == "coder" and build.description == o.EditPlan.__doc__
     for _ in range(MAX_ROUNDS - 2):
         asyncio.run(build.ainvoke(plan))
@@ -445,7 +454,7 @@ def test_every_handoff_honors_the_outgoing_role_flag(orch, flags, rounds):
     handbacks = []
     caller = lambda: planner
     tools = [o.agent_tool("future_builder", o.EditPlan, o.build(builder, handbacks), caller=caller),
-             o.agent_tool("edit_reviewer", o.ReviewRequest, o.review(reviewer, handbacks, asynced(lambda h: "review")), caller=caller)]
+             o.agent_tool("edit_reviewer", o.ReviewRequest, o.review(reviewer, o.handed_back(handbacks), asynced(lambda h: "review")), caller=caller)]
     planner = o.Role("edit_planner", lambda s: "planner context", tools, "finish", Schema.Report,
                      compact_on_delegation=planner_flag)
     assert asyncio.run(planner.run("work")) == {"report": "done"}
@@ -487,7 +496,7 @@ def test_compaction_failure_is_a_tool_error_and_prevents_the_next_handoff(orch, 
     handbacks = []
     caller = lambda: planner
     tools = [o.agent_tool("coder", o.EditPlan, o.build(builder, handbacks), caller=caller),
-             o.agent_tool("edit_reviewer", o.ReviewRequest, o.review(reviewer, handbacks, asynced(lambda h: "review")), caller=caller)]
+             o.agent_tool("edit_reviewer", o.ReviewRequest, o.review(reviewer, o.handed_back(handbacks), asynced(lambda h: "review")), caller=caller)]
     planner = o.Role("edit_planner", lambda s: "C", tools, "finish", Schema.Report,
                      compact_on_delegation=failure_role == "edit_planner")
     assert asyncio.run(planner.run("go"))["report"] == "recovered"
@@ -545,15 +554,31 @@ def test_submit_result_accepts_only_a_handed_back_snapshot_and_lists_the_valid_o
     o = orch[0]
     from langchain_core.tools import ToolException
     handbacks = [{"snapshot_id": "a", "data_commit": None}, {"snapshot_id": "b", "data_commit": "c"}, {"snapshot_id": "e"}]
-    asyncio.run(o.result_check(handbacks, needs_result=False)({"snapshot_id": "a"}))
+    asyncio.run(o.result_check(handbacks)({"snapshot_id": "a"}))
     with pytest.raises(ToolException, match=r"^z is not a snapshot handed back in this conversation\. The ones you can "
                                             r"accept: a, b, e\.$"):
-        asyncio.run(o.result_check(handbacks, needs_result=False)({"snapshot_id": "z"}))
-    with pytest.raises(ToolException, match=r"with a data commit and a recipe\. The ones you can accept: b\.$"):
-        asyncio.run(o.result_check(handbacks, needs_result=True)({"snapshot_id": "a", "train": True}))
-    asyncio.run(o.result_check(handbacks, needs_result=True)({"snapshot_id": "a", "train": False}))   # continue
+        asyncio.run(o.result_check(handbacks)({"snapshot_id": "z"}))
+    ctx = NS(earlier_phases=[{"snapshot_id": "e1", "snapshot": {"data_commit": "c"}},
+                             {"snapshot_id": "e2", "snapshot": None}])
+    check = o.recipe_result_check(ctx, handbacks)
+    asyncio.run(check({"snapshot_id": "a", "train": False}))                        # submits, even with no result
+    asyncio.run(check({"snapshot_id": "e1", "train": True}))
+    with pytest.raises(ToolException, match=r"^e1 is not a snapshot handed back in this phase\. The ones you can "
+                                            r"submit: a, b, e\.$"):
+        asyncio.run(check({"snapshot_id": "e1", "train": False}))
+    with pytest.raises(ToolException, match=r"^b was handed back in this phase, so it cannot be trained yet\. Submit it "
+                                            r"with train false, and a later phase can train it\. Training an earlier "
+                                            r"snapshot instead drops this phase's work\.$"):
+        asyncio.run(check({"snapshot_id": "b", "train": True}))
+    with pytest.raises(ToolException, match=r"^e2 is not a snapshot an earlier phase submitted with a data "
+                                            r"commit and a recipe\. The ones you can train: e1\.$"):
+        asyncio.run(check({"snapshot_id": "e2", "train": True}))
+    with pytest.raises(ToolException, match=r"^No earlier phase submitted a snapshot with a data commit and a recipe, "
+                                            r"so this phase cannot train\. Submit this phase's work with train false\.$"):
+        asyncio.run(o.recipe_result_check(NS(earlier_phases=ctx.earlier_phases[1:]), handbacks)(
+            {"snapshot_id": "b", "train": True}))
     with pytest.raises(ToolException, match="none yet"):
-        asyncio.run(o.result_check([], needs_result=True)({"snapshot_id": "a", "train": False}))
+        asyncio.run(o.recipe_result_check(ctx, [])({"snapshot_id": "a", "train": False}))
     from ar_contract.models import SUMMARY_CHARS
     from pydantic import ValidationError
     with pytest.raises(ValidationError):
@@ -845,7 +870,12 @@ def _scripts():
                                         "rationale": "fits the data"})],
         [_text("ENGINEER SUMMARY 2")],
         [_call("submit_result", {"snapshot_id": "SNAP2", "summary": "Pool clips suffice; trained for 200 steps.",
-                                 "train": True})],                                      # accepted without a review
+                                 "train": False})],                                     # submitted without a review
+    ]
+    accept = [
+        [_call("recipe_reviewer", {"snapshot_id": "e" * 32})],
+        [_call("submit_review", {"verdict": "carries_out_plan", "findings": "it holds what the summary says"})],
+        [_call("submit_result", {"snapshot_id": "e" * 32, "summary": "The first phase's data is enough.", "train": True})],
     ]
     edit = [
         [_call("run_command", {"command": "pwd && touch notes.txt"}),                   # planner: in its scratch
@@ -867,7 +897,7 @@ def _scripts():
         [_call("submit_review", {"verdict": "carries_out_plan", "findings": "briefing.py shows eight"})],
         [_call("submit_result", {"snapshot_id": "SNAP1", "summary": "Fewer siblings in the planner's context."})],
     ]
-    return {"recipe": recipe, "edit": edit}
+    return {"recipe": recipe, "edit": edit, "accept": accept}
 
 
 @pytest.fixture(scope="module")
@@ -1015,6 +1045,43 @@ def test_dry_run_against_the_kernel_services_returns_a_real_snapshot(kernel, tmp
     assert set(_by_role(store, f"dry-{kind}")) == {"ping"}
 
 
+def test_a_recipe_review_takes_this_phases_handbacks_and_earlier_snapshots_with_a_result(orch):
+    o = orch[0]
+    from langchain_core.tools import ToolException
+    good = {"path": "/earlier/1", "summary": "built it", "snapshot_id": "e1",
+            "snapshot": {"data_commit": "c", "recipe": {}, "rationale": "why"}}
+    ctx = NS(earlier_phases=[good, {"path": "/earlier/2", "summary": "s", "snapshot_id": "e2", "snapshot": None}])
+    handback = {"snapshot_id": "a"}
+    find = o.recipe_reviewable(ctx, [handback])
+    assert find(o.ReviewRequest(snapshot_id="a")) is handback and find(o.ReviewRequest(snapshot_id="e1")) is good
+    with pytest.raises(ToolException, match="The ones you can have reviewed: e1, a\\.$"):
+        find(o.ReviewRequest(snapshot_id="e2"))
+    briefing = o.earlier_briefing(good)
+    assert "Summary: built it" in briefing and '"snapshot_id": "e1"' in briefing
+    assert "/earlier/1/tool_output/recipe_planner-data_engineer-* file" in briefing
+    assert "That plan may revise earlier ones: they are in the same folder's recipe_planner-data_engineer-* files" in briefing
+
+
+def test_the_edit_review_request_says_nothing_of_earlier_phases(orch):
+    o = orch[0]
+    assert "earlier" not in o.ReviewRequest.__doc__ and "earlier" in o.RecipeReviewRequest.__doc__
+
+
+def test_a_later_phase_reviews_and_trains_an_earlier_snapshot(kernel, tmp_path):
+    store, *_ = kernel
+    earlier = [{"path": "/earlier/1", "summary": "built the set", "clips_ingested": 3, "snapshot_id": "e" * 32,
+                "snapshot": {"data_commit": C0, "recipe": {"optimizer.lr": 1e-5}, "rationale": "fits"}}]
+    proc, body, _ = _run(kernel, tmp_path, "improve_recipe", "accept", "n-accept",
+                         {"tunable_rules": {"optimizer.lr": {"type": "float"}}, "lora_allowlist": [[48, 48]],
+                          "earlier_phases": earlier})
+    assert proc.returncode == 0 and body["ok"], (body, proc.stderr[-2000:])
+    assert body["result"] == {"snapshot_id": "e" * 32, "summary": "The first phase's data is enough.", "train": True}
+    roles = _by_role(store, "n-accept")
+    assert set(roles) == {"recipe_planner", "recipe_reviewer"}
+    assert "<earlier_phase>" in _users(roles["recipe_reviewer"])[0]
+    assert _users(roles["recipe_planner"])[0].endswith("Work on this node's data and submit the result.")
+
+
 def test_improve_recipe_full_flow(kernel, tmp_path):
     from ar_kernel.tools import snapshot
     store, _, _, _, run = kernel
@@ -1031,8 +1098,8 @@ def test_improve_recipe_full_flow(kernel, tmp_path):
     outputs = _tool_outputs(store, "n-recipe")
     for fragment in ("Error: invalid arguments for data_engineer:\ndata: ", "Not run: data_engineer ran in this turn",
                      "Error: no_such_tool is not a valid tool", "Give data_commit, recipe, and rationale together",
-                     "is not a snapshot handed back in this conversation with a data commit and a "
-                     "recipe. The ones you can accept: none yet."):
+                     "No earlier phase submitted a snapshot with a data commit and a recipe, so this phase "
+                     "cannot train."):
         assert any(fragment in o for o in outputs), fragment
     assert any(o.startswith("Error: ") and "ToolException" not in o and "downloads are disabled" in o
                for o in outputs)                                                 # kernel tool error reported

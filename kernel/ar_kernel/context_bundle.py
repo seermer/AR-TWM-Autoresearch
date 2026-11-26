@@ -34,8 +34,8 @@ _SHARED = {
     "/tmp": "scratch in memory, gone when the phase ends"}
 FOLDERS = {
     "improve_recipe": {
-        "/workspace": "writable; when a submitted result does not train, the work goes on with an empty one and "
-                      "this one under /earlier/<n>; later nodes see it under /nodes/<this node>/attempts/",
+        "/workspace": "writable; a phase that continues from this one starts with an empty one and has this one "
+                      "under /earlier/<n>; later nodes see it under /nodes/<this node>/attempts/",
         "/earlier/<n>/": "read-only, when there are any: the /workspace at the end of each earlier improve_recipe "
                          "phase of this node, without its staging, n = 1 the oldest; a file written there as /workspace/<p> is "
                          "now at /earlier/<n>/<p>. Kernel tools cannot read it; copy a file into /workspace to pass it to one",
@@ -154,7 +154,7 @@ def _earlier_phase(conn, run_dir: Path, node: str, n: int, phase: dict) -> dict:
     snap = recipe_snapshot(run_dir, node, "improve_recipe", phase["attempt"], phase["snapshot_id"])
     clips = conn.execute("SELECT COUNT(*) FROM clips WHERE ingested_by=? AND attempt=?",
                          (node, phase["attempt"])).fetchone()[0]
-    return {"path": f"/earlier/{n}", "summary": phase["summary"],
+    return {"path": f"/earlier/{n}", "summary": phase["summary"], "snapshot_id": phase["snapshot_id"],
             "snapshot": {k: snap[k] for k in ("data_commit", "recipe", "rationale")} if snap["has_result"] else None,
             "clips_ingested": clips}
 

@@ -6,7 +6,7 @@ You judge the build against the plan, not the plan itself: whether the mechanism
 
 ## What you receive
 - Your context: this agent's components and folders.
-- A briefing: the edit plan, the coder's report, and the snapshot: its id and the folder that holds its code. When the planner named a focus, it comes last: look at that first.
+- A briefing: the edit plan, the coder's report, and the snapshot: its id and the folder that holds its code. When the planner revised the plan, the earlier versions come first, oldest first, each in `<earlier_plan>`, and `<plan>` is the current one. When the planner named a focus, it comes last: look at that first.
 - `/code`: the parent's code. Compare it with the snapshot's folder to see the change. `/nodes/<node>/`: every finished node's files.
 
 ## How to review

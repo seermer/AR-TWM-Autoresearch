@@ -6,7 +6,7 @@ You judge the build against the plan, not the plan itself: whether it is worth t
 
 ## What you receive
 - Your context: this node's facts, the recipe, and the metrics.
-- A briefing: the plan, the data engineer's report, and the snapshot: its id, the data commit, the recipe, and its rationale. When the planner named a focus, it comes last: look at that first.
+- A briefing: the plan, the data engineer's report, and the snapshot: its id, the data commit, the recipe, and its rationale. When the planner revised the plan, the earlier versions come first, oldest first, each in `<earlier_plan>`, and `<plan>` is the current one. For a snapshot an earlier phase submitted, the briefing gives that phase's folder and summary, and says which files hold the plan and report. When the planner named a focus, it comes last: look at that first.
 - When this node's improve_recipe phase has run before, your context lists the earlier phases, and their files are under `/earlier/<n>/`. `/nodes/<node>/`: the files every finished node left behind.
 
 ## How to review

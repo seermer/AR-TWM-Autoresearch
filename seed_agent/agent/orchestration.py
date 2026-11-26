@@ -147,6 +147,10 @@ class ReviewRequest(BaseModel):
     focus: str = plan_text("optional", "what the review should look at first", default="")
 
 
+class RecipeReviewRequest(ReviewRequest):
+    """Have a new reviewer check a snapshot handed back in this phase, or one an earlier phase submitted with a data commit and a recipe. Returns its verdict and findings."""
+
+
 class Question(BaseModel):
     """Ask the researcher a question. It gathers the evidence itself and returns its findings, the evidence for them, and what is still open. It keeps its conversation across questions."""
     question: str = plan_text("a short paragraph", "what you want to know, and what you already know about it",
@@ -180,12 +184,17 @@ def agent_tool(name: str, schema: type[BaseModel], run, *, caller, check=lambda 
 
 
 def build(builder: Role, handbacks: list):
-    """Run the builder on a plan and keep what it hands back, with the plan."""
+    """Run the builder on a plan and keep what it hands back, with this plan and the ones before it."""
+    earlier: list[str] = []
+
     async def run(plan: BaseModel) -> dict:
-        briefing = f"<plan>\n{plan.model_dump_json(indent=1)}\n</plan>"
+        text = plan.model_dump_json(indent=1)
+        briefing = f"<plan>\n{text}\n</plan>"
+        history = "\n\n".join([*earlier, briefing])
+        earlier.append(f"<earlier_plan>\n{text}\n</earlier_plan>")
         built = await builder.run(f"The planner revised the plan.\n\n{briefing}" if builder.messages else briefing)
         await builder.handoff()
-        handbacks.append({"plan": briefing, **built})
+        handbacks.append({"plan": history, **built})
         return {"snapshot_id": built["snapshot_id"], "report": built["report"]}
     return run
 
@@ -202,10 +211,10 @@ def handed_back(handbacks: list):
     return check
 
 
-def review(reviewer, handbacks: list, describe):
-    """Run a new reviewer on a snapshot handed back in this conversation."""
+def review(reviewer, find, describe):
+    """Run a new reviewer on the handback `find` returns for the request."""
     async def run(request: ReviewRequest) -> dict:
-        handback = handed_back(handbacks)(request)
+        handback = find(request)
         focus = f"\n\n<focus>\n{request.focus}\n</focus>" if request.focus else ""
         briefing = await describe(handback) + focus
         role = reviewer()
@@ -227,14 +236,12 @@ def research(researcher: Role):
     return run
 
 
-def result_check(handbacks: list, needs_result: bool):
+def result_check(handbacks: list):
     async def check(value: dict) -> None:
-        needs = needs_result and value["train"]
-        valid = [h["snapshot_id"] for h in handbacks if not needs or h.get("data_commit")]
+        valid = [h["snapshot_id"] for h in handbacks]
         if value["snapshot_id"] not in valid:
-            raise ToolException(f"{value['snapshot_id']} is not a snapshot handed back in this conversation"
-                                f"{' with a data commit and a recipe' if needs else ''}. The ones you can "
-                                f"accept: {', '.join(valid) or 'none yet'}.")
+            raise ToolException(f"{value['snapshot_id']} is not a snapshot handed back in this conversation. The "
+                                f"ones you can accept: {', '.join(valid) or 'none yet'}.")
     return check
 
 
@@ -243,7 +250,7 @@ class EditSubmit(EditResult):
 
 
 class RecipeSubmit(RecipeResult):
-    """End this phase with a snapshot handed back in it: train it, which needs one with a data commit and a recipe, or have the improve_recipe phase run again for more data."""
+    """End this phase: submit a snapshot handed back in it, or train a snapshot an earlier phase submitted."""
 
 
 async def snapshot(session, args: dict) -> str:
@@ -277,6 +284,54 @@ def typed(recipe: dict, rules: dict) -> dict:
             for key, value in recipe.items()}
 
 
+def trainable(ctx: RecipeContext) -> dict:
+    """The earlier phases whose submitted snapshot holds a data commit and a recipe, by snapshot id."""
+    return {p["snapshot_id"]: p for p in ctx.earlier_phases if p["snapshot"]}
+
+
+def recipe_result_check(ctx: RecipeContext, handbacks: list):
+    async def check(value: dict) -> None:
+        sid = value["snapshot_id"]
+        if value["train"]:
+            valid = trainable(ctx)
+            if not valid:
+                raise ToolException("No earlier phase submitted a snapshot with a data commit and a recipe, so this "
+                                    "phase cannot train. Submit this phase's work with train false.")
+            if any(h["snapshot_id"] == sid for h in handbacks):
+                raise ToolException(f"{sid} was handed back in this phase, so it cannot be trained yet. Submit it with "
+                                    "train false, and a later phase can train it. Training an earlier snapshot instead "
+                                    "drops this phase's work.")
+            if sid not in valid:
+                raise ToolException(f"{sid} is not a snapshot an earlier phase submitted with a data commit and a "
+                                    f"recipe. The ones you can train: {', '.join(valid)}.")
+        elif sid not in (valid := [h["snapshot_id"] for h in handbacks]):
+            raise ToolException(f"{sid} is not a snapshot handed back in this phase. The ones you can submit: "
+                                f"{', '.join(valid) or 'none yet'}.")
+    return check
+
+
+def recipe_reviewable(ctx: RecipeContext, handbacks: list):
+    """The handback or earlier phase a review request names."""
+    def check(request: ReviewRequest) -> dict:
+        found = {**trainable(ctx), **{h["snapshot_id"]: h for h in handbacks}}
+        if request.snapshot_id not in found:
+            raise ToolException(f"{request.snapshot_id} is not a snapshot handed back in this phase, or one an "
+                                "earlier phase submitted with a data commit and a recipe. The ones you can have "
+                                f"reviewed: {', '.join(found) or 'none yet'}.")
+        return found[request.snapshot_id]
+    return check
+
+
+def earlier_briefing(phase: dict) -> str:
+    """What a reviewer of an earlier phase's snapshot is given."""
+    shown = {"snapshot_id": phase["snapshot_id"], **phase["snapshot"]}
+    return (f"<earlier_phase>\nFolder: {phase['path']}\nSummary: {phase['summary']}\nThe plan and the data engineer's "
+            f"report are in the {phase['path']}/tool_output/recipe_planner-data_engineer-* file that holds this "
+            "snapshot id. That plan may revise earlier ones: they are in the same folder's "
+            f"recipe_planner-data_engineer-* files with earlier times in their names.\n</earlier_phase>\n\n"
+            f"<snapshot>\n{json.dumps(shown, indent=1, ensure_ascii=False)}\n</snapshot>")
+
+
 def recipe_roles(ctx: RecipeContext | None, session, ktools: list) -> tuple:
     """(planner, the roles that keep their conversation, reviewer factory)."""
     async def built(value: dict) -> dict:
@@ -294,11 +349,14 @@ def recipe_roles(ctx: RecipeContext | None, session, ktools: list) -> tuple:
             "data_commit": value["data_commit"], "recipe": recipe, "rationale": value["rationale"]})}
 
     async def describe(h: dict) -> str:
+        if "path" in h:                              # an earlier phase's snapshot
+            return earlier_briefing(h)
         shown = {k: h[k] for k in ("snapshot_id", "data_commit", "recipe", "rationale")}
         return (f"{h['plan']}\n\n<report>\n{h['report']}\n</report>\n\n"
                 f"<snapshot>\n{json.dumps(shown, indent=1, ensure_ascii=False)}\n</snapshot>")
 
     handbacks: list = []
+    find = recipe_reviewable(ctx, handbacks)
     caller = lambda: planner
     engineer = Role("data_engineer", lambda s: data_engineer_context(ctx, s), ktools, "submit_data_engineer",
                     DataHandback, built, owns=WORKSPACE, compact_on_delegation=True)
@@ -308,10 +366,10 @@ def recipe_roles(ctx: RecipeContext | None, session, ktools: list) -> tuple:
                       compact_on_delegation=True)
     planner = Role("recipe_planner", lambda s: recipe_planner_context(ctx, s),
                    [agent_tool("data_engineer", DataPlan, build(engineer, handbacks), caller=caller),
-                    agent_tool("recipe_reviewer", ReviewRequest, review(reviewer, handbacks, describe), caller=caller,
-                              check=handed_back(handbacks)),
+                    agent_tool("recipe_reviewer", RecipeReviewRequest, review(reviewer, find, describe),
+                               caller=caller, check=find),
                     agent_tool("researcher", Question, research(researcher), caller=caller), *ktools],
-                   "submit_result", RecipeSubmit, result_check(handbacks, needs_result=True))
+                   "submit_result", RecipeSubmit, recipe_result_check(ctx, handbacks))
     return planner, [engineer, researcher], reviewer
 
 
@@ -326,9 +384,9 @@ async def run_task(ctx: RecipeContext) -> RecipeResult:
                 commit = json.loads(result_text(await session.call_tool(
                     "data_commit", {"datasets": {}, "message": "dry run"})))["commit_id"]
                 sid = await snapshot(session, {"data_commit": commit, "recipe": {}, "rationale": "dry run"})
-                return RecipeResult(snapshot_id=sid, train=True, summary=f"dry run: roles and contexts built, "
+                return RecipeResult(snapshot_id=sid, train=False, summary=f"dry run: roles and contexts built, "
                                     f"{len(ktools)} kernel tools, model said {await ping()!r}")
-            return RecipeResult(**await planner.run("Plan this node's data, have it built, and submit the result."))
+            return RecipeResult(**await planner.run("Work on this node's data and submit the result."))
         finally:
             planner.close()
 
@@ -417,10 +475,10 @@ def edit_roles(ctx: EditContext | None, session, ktools: list, guard: Guard | No
                             "submit_review", Review, guard=guard)
     planner = Role("edit_planner", lambda s: edit_planner_context(ctx, COMPONENTS, s),
                    [agent_tool("coder", EditPlan, build(coder, handbacks), caller=caller),
-                    agent_tool("edit_reviewer", ReviewRequest, review(reviewer, handbacks, describe), caller=caller,
-                              check=handed_back(handbacks)),
+                    agent_tool("edit_reviewer", ReviewRequest, review(reviewer, handed_back(handbacks), describe),
+                               caller=caller, check=handed_back(handbacks)),
                     *tools],
-                   "submit_result", EditSubmit, result_check(handbacks, needs_result=False), guard=guard)
+                   "submit_result", EditSubmit, result_check(handbacks), guard=guard)
     return planner, [coder], reviewer
 
 

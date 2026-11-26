@@ -956,3 +956,232 @@ def test_a_failed_eval_is_the_nodes_unless_the_disk_is_full(tmp_path, exc, chose
         Loop._evaluate(SimpleNamespace(phases=SimpleNamespace(score=score)), "n1", None, None)
     assert [r["chosen"] for r in telemetry_records(tmp_path) if r["kind"] == "decision"] == [chosen]
     assert tree.check(tree.load(tmp_path)) == []
+
+
+# --- the next phase decides: the real improve_recipe phase, with a stand-in for the sandbox ------------------------
+
+
+class Sandbox:
+    """Each step is one phase's agent: "build" submits a new commit, "empty" submits no result, "own" trains its own
+    snapshot, "crash" fails, and an int trains the snapshot of that earlier phase, read from its context. ("clips", n) submits a commit of the first n clips."""
+
+    def __init__(self, steps):
+        self.steps, self.contexts, self.penv = list(steps), [], None
+
+    def __call__(self, *, mounts, env, **kw):
+        from ar_kernel.sandbox.runner import RunResult
+        from ar_kernel.tools.snapshot import SnapshotStore
+        ctx = json.loads((mounts.context / "context.json").read_text())
+        self.contexts.append(ctx)
+        step, caller = self.steps.pop(0), self.penv.registry.lookup(env["AR_TOKEN"])
+        store = SnapshotStore(self.penv.run_dir, self.penv.repo, lambda c: None)
+        result = {"summary": f"phase {caller.attempt}", "train": False}
+        if step == "crash":
+            body = {"ok": False, "error": "crashed"}
+        else:
+            if step in ("build", "own") or isinstance(step, tuple):
+                n = step[1] if isinstance(step, tuple) else 0
+                manifest = json.dumps({"datasets": {"d": {"weight": 1.0, "clips": [f"c{i}" for i in range(n)]}}})
+                conn = open_db(self.penv.run_dir)
+                for name in ("kept", "draft"):
+                    conn.execute("INSERT INTO data_commits (commit_id, node_id, attempt, status, manifest, message, "
+                                 "created_at) VALUES (?,?,?,'draft',?,'m',0)",
+                                 (f"dc{caller.attempt}{name}", caller.node, caller.attempt, manifest))
+                conn.commit()
+                taken = store.take(caller, f"dc{caller.attempt}kept", {"lr": caller.attempt}, f"why {caller.attempt}")
+            elif step == "empty":
+                taken = store.take(caller, None, None, None)
+            if isinstance(step, int):
+                result = {"snapshot_id": ctx["earlier_phases"][step]["snapshot_id"], "summary": "accepted", "train": True}
+            else:
+                result["snapshot_id"] = taken["snapshot_id"]
+                result["train"] = step == "own"
+            body = {"ok": True, "result": result}
+        (mounts.workspace / "result.json").write_text(json.dumps(body))
+        return RunResult(0 if body["ok"] else 1, "", "", 1.0, "c")
+
+
+@pytest.fixture
+def real_phase(make_loop, monkeypatch):
+    from ar_kernel import context_bundle
+    from ar_kernel.agent_phase import PhaseEnv, run_improve_recipe
+    from ar_kernel.config import merged
+    from ar_kernel.loop import Phases
+    from ar_kernel.tools.context import TokenRegistry
+    from ar_kernel.tools.jobs import JobQueue
+    for name in ("metric_guide", "agent_metrics", "agent_aggregates"):      # the fake loop's metric "m" is not a real one
+        monkeypatch.setattr(context_bundle, name, lambda *a, **k: {})
+    run, make = make_loop
+    queues = []
+
+    def build(steps, max_phases=10, **kw):
+        script, sandbox = Script(run, **kw), Sandbox(steps)
+        loop = make(script)
+        queues.append(JobQueue(run, threading.Lock(), wait_cap_s=1))
+        cfg = KernelConfig(raw=merged(CFG.raw, {"improve_recipe": {"max_phases": max_phases}}), repo_root=CFG.repo_root)
+        loop.env = sandbox.penv = PhaseEnv(cfg=cfg, run_dir=run, run_id="t", registry=TokenRegistry(), queue=queues[-1],
+                                           repo=loop.repo, socket_dir=run / "sock", gpus=[0, 1, 2, 3],
+                                           default_model="m", runner=sandbox)
+        loop.phases = Phases(edit_self=script.edit_self, improve_recipe=run_improve_recipe, resolve=script.resolve,
+                             train=script.train, score=script.score)
+        return loop, script, sandbox
+    yield run, build
+    for queue in queues:
+        queue.shutdown()
+
+
+def _trained(run, loop, node="node0001"):
+    row = NodeStore(loop.ctx.conn).get(node)
+    return row["data_commit"], row["resolved_config_path"].split("/")[-2], (run / "nodes" / node / "summary.md").read_text()
+
+
+def test_a_later_phase_trains_the_submitted_snapshot_without_new_work(real_phase):
+    run, build = real_phase
+    loop, script, sandbox = build(["build", 0])
+    loop.run()
+    assert _outcomes(loop) == ["continued", "passed"]
+    assert _trained(run, loop) == ("dc1kept", "improve_recipe-2", "accepted")
+    assert (run / "nodes" / "node0001" / "rationale.md").read_text() == "why 1"
+    assert [r for r in script.calls if r[0] == "resolve"] == [("resolve", "node0001", "improve_recipe-2")]
+    assert sandbox.contexts[0]["earlier_phases"] == [] and sandbox.contexts[1]["earlier_phases"][0]["snapshot"]
+
+
+def test_three_phases_where_the_last_trains_the_first(real_phase):
+    run, build = real_phase
+    loop, _, _ = build(["build", "build", 0])
+    loop.run()
+    assert _trained(run, loop)[:2] == ("dc1kept", "improve_recipe-3")
+    assert {c: _status(loop, c) for c in ("dc1kept", "dc2kept", "dc1draft", "dc2draft")} == {
+        "dc1kept": "accepted", "dc2kept": "accepted", "dc1draft": "obsolete", "dc2draft": "obsolete"}
+
+
+def test_a_phase_cannot_train_its_own_snapshot(real_phase):
+    run, build = real_phase
+    loop, _, _ = build(["own", "build", 0])
+    loop.run()
+    assert _outcomes(loop) == ["failed", "continued", "passed"]
+    assert _trained(run, loop)[0] == "dc2kept"
+
+
+def test_the_last_phase_trains_its_own_snapshot_when_it_submits_one(real_phase):
+    run, build = real_phase
+    loop, script, sandbox = build(["build", "build", "build"], max_phases=3)
+    loop.run()
+    assert _outcomes(loop) == ["continued", "continued", "passed"] and not sandbox.steps
+    assert _trained(run, loop) == ("dc3kept", "improve_recipe-3", "phase 3")
+    assert _status(loop, "dc3draft") == "obsolete"
+
+
+def test_a_phase_before_the_limit_still_continues(real_phase):
+    run, build = real_phase
+    loop, _, _ = build(["build", "build", 1], max_phases=3)
+    loop.run()
+    assert _outcomes(loop) == ["continued", "continued", "passed"]
+    assert _trained(run, loop) == ("dc2kept", "improve_recipe-3", "accepted")
+
+
+def test_the_last_phase_with_no_result_trains_the_latest_valid_submission(real_phase):
+    run, build = real_phase
+    loop, _, _ = build(["build", "build", "empty"], max_phases=3)
+    loop.run()
+    assert _outcomes(loop) == ["continued", "continued", "passed"]
+    assert _trained(run, loop) == ("dc2kept", "improve_recipe-3", "phase 2")
+
+
+def test_with_no_valid_submission_the_limit_fails_the_attempts_and_names_no_limit(real_phase):
+    run, build = real_phase
+    loop, _, sandbox = build(["empty"] * 4, max_phases=2)
+    loop.run()
+    assert _outcomes(loop) == ["continued", "failed", "failed", "failed"] and not sandbox.steps
+    row = NodeStore(loop.ctx.conn).get("node0001")
+    assert row["status"] == "invalid_recipe"
+    sid = sandbox.contexts[0] and json.loads(row["error"].split("last failure: ", 1)[1])["error"].split()[3].rstrip(",")
+    assert json.loads(row["error"].split("last failure: ", 1)[1])["error"] == (
+        f"result names snapshot {sid}, which holds no data commit and recipe, and no earlier phase submitted one")
+    assert "limit" not in row["error"] and "max_phases" not in row["error"]
+
+
+def test_a_failed_phase_at_the_limit_runs_one_more(real_phase):
+    run, build = real_phase
+    loop, _, _ = build(["build", "crash", "build"], max_phases=2)
+    loop.run()
+    assert _outcomes(loop) == ["continued", "failed", "passed"]
+    assert _trained(run, loop) == ("dc3kept", "improve_recipe-3", "phase 3")
+
+
+def test_the_third_failure_at_the_limit_ends_the_node_invalid(real_phase):
+    run, build = real_phase
+    loop, _, sandbox = build(["build", "crash", "crash", "crash"], max_phases=2)
+    loop.run()
+    assert _outcomes(loop) == ["continued", "failed", "failed", "failed"] and not sandbox.steps
+    assert NodeStore(loop.ctx.conn).get("node0001")["status"] == "invalid_recipe"
+    assert _status(loop, "dc1kept") == "failed"
+
+
+def test_a_stop_after_the_limit_recorded_its_recipe_resumes_at_training(real_phase):
+    run, build = real_phase
+    loop, _, _ = build(["build", "empty"], max_phases=2, train=["infra", "infra"])
+    loop.run()
+    assert _outcomes(loop) == ["continued"]
+    again, _, sandbox = build([], max_phases=2)                 # no agent step left: a phase run here would raise
+    again.run()
+    assert _outcomes(again) == ["continued", "passed"] and sandbox.contexts == []
+    assert _trained(run, again) == ("dc1kept", "improve_recipe-2", "phase 1")
+
+
+def test_a_phase_stopped_before_it_accepts_restarts_with_the_same_context(real_phase):
+    from ar_kernel.loop import StopRun
+    run, build = real_phase
+    loop, _, sandbox = build(["build", 0])
+    real = sandbox.__call__
+    calls = []
+
+    class Stopping(Sandbox):
+        def __call__(self, **kw):
+            calls.append(1)
+            if len(calls) == 2:
+                self.seen = json.loads((kw["mounts"].context / "context.json").read_text())
+                raise StopRun("stopped")
+            return real(**kw)
+    stopping = Stopping([])
+    stopping.penv = sandbox.penv
+    loop.env.runner = stopping
+    loop.run()
+    assert _outcomes(loop) == ["continued"]
+    again, _, resumed = build([0])
+    again.run()
+    assert _outcomes(again) == ["continued", "passed"]
+    assert _trained(run, again) == ("dc1kept", "improve_recipe-2", "accepted")
+    assert resumed.contexts[0]["earlier_phases"] == stopping.seen["earlier_phases"]
+
+
+def test_a_second_phase_can_add_a_full_limit_of_new_clips(real_phase):
+    run, build = real_phase
+    loop, _, _ = build([("clips", 100), ("clips", 201), ("clips", 200), 1])
+    loop.run()
+    assert _outcomes(loop) == ["continued", "failed", "continued", "passed"]            # 101 new clips are refused
+    assert _trained(run, loop)[0] == "dc3kept"
+
+
+def test_the_phase_limit_reaches_no_agent():
+    assert CFG.get("improve_recipe.max_phases") == 10
+    root = Path(__file__).resolve().parents[1]
+    for folder in ("seed_agent", "contract"):
+        for path in (root / folder).rglob("*"):
+            if path.is_file() and path.suffix in (".py", ".md", ".yaml", ".json", ".txt"):
+                assert "max_phases" not in path.read_text(encoding="utf-8"), path
+
+
+def test_the_phase_limit_is_not_in_the_context_or_any_briefing(real_phase, monkeypatch):
+    from ar_contract.models import RecipeContext
+    monkeypatch.syspath_prepend(str(SEED))
+    from agent.briefing import data_engineer_context, recipe_planner_context, recipe_reviewer_context, researcher_context
+    _, build = real_phase
+    loop, _, sandbox = build(["build", 0], max_phases=987654321)
+    loop.run()
+    assert len(sandbox.contexts) == 2
+    for raw in sandbox.contexts:
+        ctx = RecipeContext.model_validate(raw)
+        shown = [json.dumps(raw), *(f(ctx, "/s") for f in (recipe_planner_context, data_engineer_context,
+                                                           recipe_reviewer_context, researcher_context))]
+        assert not any("987654321" in text or "max_phases" in text for text in shown)

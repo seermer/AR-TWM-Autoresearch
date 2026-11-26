@@ -159,7 +159,7 @@ def _process(p: dict, node: str) -> list[str]:
         lines.append("- Failed attempts: " + ", ".join(f"{a['phase']} {a['attempt']} {a['outcome']}" for a in failed))
     continued = [str(a["attempt"]) for a in p.get("attempts") or [] if a["outcome"] == "continued"]
     if continued:
-        lines.append("- improve_recipe attempts that did not train, their work going on in a later attempt: "
+        lines.append("- improve_recipe attempts that submitted their work for a later phase: "
                      + ", ".join(continued))
     if p.get("gates"):
         lines.append("- Pre-training checks: " + ", ".join(f"{k} {v}" for k, v in p["gates"].items()))
@@ -220,23 +220,25 @@ def earlier_section(phases: list[dict]) -> str:
     lines = ["## Earlier improve_recipe phases of this node",
              "Oldest first; each one's /workspace is at its path, read-only, without its staging. The clips they "
              "added are in the pool, and are trained only if the data commit trained at the end holds them. Each "
-             "one's snapshot is the one its planner handed on to build on."]
+             "one's snapshot is the one its planner submitted: a later phase can build on it, or train it when it "
+             "holds a data commit and a recipe."]
     for p in phases:
         snap, shown = p.get("snapshot"), "no data commit or recipe"
         if snap:
             recipe = ", ".join(f"{k} {v}" for k, v in (snap["recipe"] or {}).items()) or "all base values"
             shown = f"data commit {snap['data_commit']}, recipe {recipe}; rationale: {clip(snap['rationale'])}"
         lines.append("\n".join([f"### {p['path']}", f"- Summary: {clip(p['summary'])}",
-                                f"- Clips added: {p['clips_ingested']}", f"- Snapshot: {shown}"]))
+                                f"- Clips added: {p['clips_ingested']}",
+                                f"- Snapshot {p['snapshot_id']}: {shown}"]))
     return "\n\n".join(lines)
 
 
-PHASE_END = ("- This phase ends when you call submit_result. With `train` true, you say the data is enough for "
-             "training: the node trains the data commit and recipe of the snapshot you name. With `train` false, you "
-             "say the node needs more data: the improve_recipe phase runs again. The data commit of the snapshot you "
-             "name is kept, and the next phase can include it and add new clips of its own, up to the full limit. "
-             "The next phase starts new conversations with an empty /workspace; this phase's files are under "
-             "/earlier/<n>/ and its summary is in the context.")
+PHASE_END = ("- This phase ends when you call submit_result. With `train` false, you submit this phase's work, and "
+             "the data commit of the snapshot you name is kept. A phase that continues from it starts new "
+             "conversations with an empty /workspace, with this phase's files under /earlier/<n>/ and its summary in "
+             "the context. It can train that snapshot as it is, when it holds a data commit and a recipe, or build "
+             "on it. With `train` true, you name a "
+             "snapshot an earlier phase submitted, and the node trains its data commit and recipe.")
 
 
 def _node_and_recipe(ctx, scratch: str, kept: bool = False, more: tuple = ()) -> list[str]:
@@ -253,7 +255,10 @@ def _node_and_recipe(ctx, scratch: str, kept: bool = False, more: tuple = ()) ->
             f"- Node id: {ctx.node_id}",
             f"- Training GPUs: {ctx.n_gpus}",
             f"- Parent data commit: {ctx.parent_data_commit or 'none (the parent is the root)'}",
-            _pool(ctx), *more]),
+            _pool(ctx),
+            f"- A data commit can add at most {ctx.new_clips_per_commit} new clips. A later phase can include a commit "
+            f"earlier phases submitted and add up to {ctx.new_clips_per_commit} more new clips, and this can repeat "
+            "for multiple phases within this node.", *more]),
         earlier_section(ctx.earlier_phases),
         skill_section(ctx.target_skill),
         folders_section(ctx.folders, scratch, kept),

@@ -52,14 +52,15 @@ class EditResult(_Result):
 
 
 class RecipeResult(_Result):
-    train: bool = Field(description="true: the data is enough for training, and the node trains this snapshot, "
-                                    "which needs a data commit and a recipe; false: the node needs more data, and "
-                                    "the improve_recipe phase runs again with this summary")
+    snapshot_id: str = Field(min_length=1, description="the id of the snapshot that holds the work")
+    train: bool = Field(description="false: this phase's work is submitted with this summary, and a new "
+                                    "improve_recipe phase can continue from it; true: train, as it is, a snapshot "
+                                    "an earlier phase submitted; the snapshot needs a data commit and a recipe")
     summary: str = Field(min_length=1, max_length=SUMMARY_CHARS,
                          description="when training: everything this node tested and built, the change it was "
                                      "expected to cause, and why this snapshot; stored with the node and shown to later "
                                      "nodes. When not training: what this node is testing, what was done and found, and what is left; "
-                                     "shown when the work goes on")
+                                     "kept with the submitted work")
 
 
 CONTEXT_MODELS = {"edit_self": EditContext, "improve_recipe": RecipeContext}

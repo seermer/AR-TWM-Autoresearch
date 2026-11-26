@@ -141,7 +141,7 @@ def test_runner_gets_the_agent_env_shared_memory_and_the_runs_gpus(env):
 
 def test_improve_recipe_mounts_code_read_only_and_rejects_unknown_commits(env):
     make, conn, root, _ = env
-    runner = FakeRunner({"ok": True, "result": {"summary": "s", "train": True}},
+    runner = FakeRunner({"ok": True, "result": {"summary": "s", "train": False}},
                         snap={"data_commit": "f" * 64, "recipe": {}, "rationale": "r"})
     out = run_improve_recipe(make(runner), conn=conn, node="n1", parent_id="root", agent_commit=root,
                              attempt=1)
@@ -497,7 +497,7 @@ def test_container_commits_data_through_the_real_tool_server(tmp_path):
     finally:
         services.stop(), queue.shutdown()
     assert out.ok, out.error
-    assert out.result["rationale"] == "4 clips" and out.result["summary"] == "the pool's first clips"
+    assert out.result["train"] is False and out.result["data_commit"] and out.result["summary"] == "the pool's first clips"
     kinds = {r["kind"] for r in activity(conn, "n1")}
     assert "tool" in kinds and "accepted" in kinds
     records = telemetry_records(run)
@@ -594,21 +594,39 @@ def test_a_recipe_result_resolves_to_its_snapshot(env):
     penv = make(None)
     commit = _data_commit(conn)
     snap = {"data_commit": commit, "recipe": {"lr": 0.1}, "rationale": "why"}
-    penv.runner = runner = FakeRunner({"ok": True, "result": {"summary": "tested x", "train": True}}, snap=snap)
+    penv.runner = runner = FakeRunner({"ok": True, "result": {"summary": "phase 1", "train": False}}, snap=snap)
     runner.penv = penv
-    out = run_improve_recipe(penv, conn=conn, node="n1", parent_id="root", agent_commit=root,
-                             attempt=1)
-    sid = json.loads((out.attempt_dir / "workspace" / "result.json").read_text())["result"]["snapshot_id"]
+    first = run_improve_recipe(penv, conn=conn, node="n1", parent_id="root", agent_commit=root, attempt=1)
+    sid = first.result["snapshot_id"]
+    NodeStore(conn).add_attempt("n1", "improve_recipe", 1, "continued", {"snapshot_id": sid, "summary": "phase 1"})
+    accept = FakeRunner({"ok": True, "result": {"snapshot_id": sid, "summary": "tested x", "train": True}})
+    out = run_improve_recipe(make(accept), conn=conn, node="n1", parent_id="root", agent_commit=root, attempt=2)
     assert out.ok and out.result == {"train": True, "snapshot_id": sid, **snap, "summary": "tested x"}
 
 
-@pytest.mark.parametrize("snap,error", [({}, "holds no data commit"), (None, "not a snapshot of n1")])
-def test_a_recipe_result_without_a_usable_snapshot_is_a_failed_attempt(env, snap, error):
+@pytest.mark.parametrize("snap", [{}, {"data_commit": "dc1", "recipe": {"lr": 0.1}, "rationale": "why"}, None])
+def test_training_a_snapshot_no_earlier_phase_submitted_is_a_failed_attempt(env, snap):
     make, conn, root, _ = env
+    if snap:
+        _data_commit(conn)
     result = {"summary": "s", "train": True} if snap is not None else {"snapshot_id": "f" * 32, "summary": "s", "train": True}
     out = run_improve_recipe(make(FakeRunner({"ok": True, "result": result}, snap=snap)), conn=conn, node="n1",
                              parent_id="root", agent_commit=root, attempt=1)
-    assert not out.ok and out.result is None and error in out.error
+    assert not out.ok and out.result is None and "an earlier improve_recipe phase of n1 submitted" in out.error
+
+
+def test_training_an_earlier_snapshot_without_a_result_or_of_a_failed_attempt_is_refused(env):
+    make, conn, root, _ = env
+    nodes = NodeStore(conn)
+    full = {"data_commit": _data_commit(conn), "recipe": {"lr": 0.1}, "rationale": "why"}
+    for k, outcome, snap in ((1, "continued", {}), (2, "failed", full)):
+        run = FakeRunner({"ok": True, "result": {"summary": "s", "train": False}}, snap=snap)
+        sid = run_improve_recipe(make(run), conn=conn, node="n1", parent_id="root", agent_commit=root,
+                                 attempt=k).result["snapshot_id"]
+        nodes.add_attempt("n1", "improve_recipe", k, outcome, {"snapshot_id": sid, "summary": "s"})
+        out = run_improve_recipe(make(FakeRunner({"ok": True, "result": {"snapshot_id": sid, "summary": "s", "train": True}})),
+                                 conn=conn, node="n1", parent_id="root", agent_commit=root, attempt=3)
+        assert not out.ok and "an earlier improve_recipe phase of n1 submitted" in out.error
 
 
 def test_rerunning_an_attempt_clears_its_snapshots(env):
@@ -638,10 +656,10 @@ def test_a_continue_result_names_any_snapshot_of_this_phase(env, snap):
                                      "summary": "half done"}
 
 
-@pytest.mark.parametrize("train", [True, False])
 @pytest.mark.parametrize("status,error", [("obsolete", "a result was submitted that did not name it"),
                                           ("failed", "the work that made it failed")])
-def test_a_result_naming_a_data_commit_that_can_no_longer_be_used_fails(env, train, status, error):
+def test_a_result_naming_a_data_commit_that_can_no_longer_be_used_fails(env, status, error):
+    train = False
     make, conn, root, _ = env
     snap = {"data_commit": _data_commit(conn, status=status), "recipe": {"lr": 0.1}, "rationale": "why"}
     runner = FakeRunner({"ok": True, "result": {"summary": "s", "train": train}}, snap=snap)
@@ -649,8 +667,8 @@ def test_a_result_naming_a_data_commit_that_can_no_longer_be_used_fails(env, tra
     assert not out.ok and f"data commit dc1 can no longer be used: {error}" in out.error
 
 
-@pytest.mark.parametrize("train", [True, False])
-def test_a_result_naming_a_data_commit_that_does_not_exist_fails(env, train):
+def test_a_result_naming_a_data_commit_that_does_not_exist_fails(env):
+    train = False
     make, conn, root, _ = env
     snap = {"data_commit": "dc9", "recipe": {"lr": 0.1}, "rationale": "why"}
     runner = FakeRunner({"ok": True, "result": {"summary": "s", "train": train}}, snap=snap)
@@ -658,8 +676,8 @@ def test_a_result_naming_a_data_commit_that_does_not_exist_fails(env, train):
     assert not out.ok and "names data commit 'dc9', which does not exist" in out.error
 
 
-@pytest.mark.parametrize("train", [True, False])
-def test_a_result_whose_data_commit_holds_too_many_new_clips_fails(env, train):
+def test_a_result_whose_data_commit_holds_too_many_new_clips_fails(env):
+    train = False
     make, conn, root, _ = env
     _data_commit(conn, "dc1", "accepted", ["kept"], node="n0")
     _data_commit(conn, "dc2", clips=["kept", "a", "b"])
@@ -772,7 +790,7 @@ def test_a_phase_records_its_start_hand_over_close_and_result(env, tmp_path):
                 and telemetry_payload(run, r["inputs"])["path"].endswith("context/context.json")]
     verdicts = [(d["chosen"], d["reason"]) for sp in attempts for d in under(sp, "decision")
                 if d["name"] == "phase.result"]
-    assert verdicts == [("fail", "gave up"), ("accept", "a valid result that names a snapshot of this attempt")]
+    assert verdicts == [("fail", "gave up"), ("accept", "a valid result that names a usable snapshot")]
     assert [telemetry_payload(run, r["output"]) for r in records if r["kind"] == "end" and r["name"] == "phase.close"] \
         == [{"jobs_cancelled": 0}] * 2
     assert json.loads((run / "control" / "hf_upload.json").read_text())["mounted"] == ["nodes/root"]

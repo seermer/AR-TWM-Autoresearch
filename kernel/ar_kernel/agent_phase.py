@@ -200,7 +200,7 @@ def _judge(phase, result, body, resolve) -> tuple[bool, dict | None, str | None]
             res, error = resolve(res)
             ok = error is None
     telemetry.decision("phase.result", {"exit_code": result.exit_code, "result.json": body}, ["accept", "fail"],
-                       "accept" if ok else "fail", error or "a valid result that names a snapshot of this attempt")
+                       "accept" if ok else "fail", error or "a valid result that names a usable snapshot")
     return ok, res, error
 
 
@@ -255,7 +255,7 @@ def smoke_contexts(env: PhaseEnv, *, conn, node: str, parent_id: str) -> dict[st
                                   **common)
     # made up, so code that reads earlier phases runs too
     recipe.earlier_phases = [{"path": "/earlier/1", "summary": "dry run: an earlier improve_recipe phase",
-                              "clips_ingested": 0, "snapshot": {"data_commit": recipe.parent_data_commit,
+                              "snapshot_id": "0" * 32, "clips_ingested": 0, "snapshot": {"data_commit": recipe.parent_data_commit,
                                                                 "recipe": recipe.parent_recipe,
                                                                 "rationale": "dry run"}}]
     return scrub({"edit_self": build_edit_context(**common).model_dump(mode="json"),
@@ -276,10 +276,35 @@ def run_improve_recipe(env: PhaseEnv, *, conn, node: str, parent_id: str, agent_
         mock_script=mock_script, agent_readonly=True, nodes=finished_node_dirs(conn, env.run_dir),
         earlier=[attempt_dirs(env.run_dir, node, "improve_recipe", p["attempt"])["workspace"] for p in earlier])
 
+    def stored_in(phase_attempt: int, snapshot_id: str) -> dict | None:
+        return snapshots.recipe_snapshot(env.run_dir, node, "improve_recipe", phase_attempt, snapshot_id)
+
+    def at_limit(res: dict, stored: dict) -> tuple:
+        """The training result of an attempt at the phase limit: its own snapshot, or the last valid submitted one."""
+        chosen = (res["snapshot_id"], stored, res["summary"]) if stored["has_result"] else next(
+            ((p["snapshot_id"], s, p["summary"]) for p in reversed(earlier)
+             if (s := stored_in(p["attempt"], p["snapshot_id"]))["has_result"]), None)
+        telemetry.decision("phase.limit", {"node": node, "attempt": attempt, "submitted": res["snapshot_id"]},
+                           ["train", "fail"], "train" if chosen else "fail",
+                           f"trains snapshot {chosen[0]}" if chosen else "no snapshot holds a data commit and recipe")
+        if chosen is None:
+            return None, (f"result names snapshot {res['snapshot_id']}, which holds no data commit and recipe, "
+                          "and no earlier phase submitted one")
+        snapshot_id, kept, summary = chosen
+        return {"train": True, "snapshot_id": snapshot_id, "data_commit": kept["data_commit"],
+                "recipe": kept["recipe"], "rationale": kept["rationale"], "summary": summary}, None
+
     def resolve(res: dict) -> tuple:
-        stored = snapshots.recipe_snapshot(env.run_dir, node, "improve_recipe", attempt, res["snapshot_id"])
-        if stored is None:
-            return None, _unknown(res["snapshot_id"], node, "improve_recipe", attempt)
+        if res["train"]:
+            phase = next((p for p in earlier if p["snapshot_id"] == res["snapshot_id"]), None)
+            stored = None if phase is None else stored_in(phase["attempt"], res["snapshot_id"])
+            if stored is None or not stored["has_result"]:
+                return None, (f"result names snapshot {res['snapshot_id']!r} with train true: it must be a snapshot "
+                              f"an earlier improve_recipe phase of {node} submitted, with a data commit and a recipe")
+        else:
+            stored = stored_in(attempt, res["snapshot_id"])
+            if stored is None:
+                return None, _unknown(res["snapshot_id"], node, "improve_recipe", attempt)
         if stored["has_result"]:
             store = CommitStore(conn, None, None)
             try:
@@ -295,11 +320,10 @@ def run_improve_recipe(env: PhaseEnv, *, conn, node: str, parent_id: str, agent_
             if new > (cap := int(env.cfg.get("improve_recipe.new_clips_per_commit"))):
                 return None, f"result names snapshot {res['snapshot_id']!r}: {over_limit(new, cap)}"
         if not res["train"]:
+            if attempt >= int(env.cfg.get("improve_recipe.max_phases")):
+                return at_limit(res, stored)
             return {"train": False, "snapshot_id": res["snapshot_id"], "data_commit": stored["data_commit"],
                     "summary": res["summary"]}, None
-        if not stored["has_result"]:
-            return None, (f"result names snapshot {res['snapshot_id']!r}, which holds no data commit and recipe: "
-                          "a result with train true must name a snapshot taken with data_commit, recipe, and rationale")
         return {"train": True, "snapshot_id": res["snapshot_id"], "data_commit": stored["data_commit"],
                 "recipe": stored["recipe"], "rationale": stored["rationale"], "summary": res["summary"]}, None
 

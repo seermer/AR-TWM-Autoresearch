@@ -21,6 +21,7 @@ retries:
   improve_recipe: 3
 improve_recipe:
   new_clips_per_commit: 100      # new clips an improve_recipe data commit may hold
+  max_phases: 10                 # from this attempt on, a result that does not train trains the last valid one
 budget:                          # run-wide LLM spend cap in dollars, enforced by the gateway
   max_usd: null                  # null = no cap (the default)
   usd_per_mtok: {input: null, cached_input: null, output: null}   # needed for max_usd and for cost in `ar status`

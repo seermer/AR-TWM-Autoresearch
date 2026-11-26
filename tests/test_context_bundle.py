@@ -224,7 +224,7 @@ def test_earlier_phases_show_only_continued_attempts_with_their_snapshots_and_cl
                                tools=[], earlier=phases)
     shown = {k: snap[k] for k in ("data_commit", "recipe", "rationale")}
     assert ctx.earlier_phases == [
-        {"path": "/earlier/1", "summary": "phase 1", "snapshot": shown, "clips_ingested": 1},
-        {"path": "/earlier/2", "summary": "phase 3", "snapshot": shown, "clips_ingested": 1}]
+        {"path": "/earlier/1", "summary": "phase 1", "snapshot_id": "s1", "snapshot": shown, "clips_ingested": 1},
+        {"path": "/earlier/2", "summary": "phase 3", "snapshot_id": "s3", "snapshot": shown, "clips_ingested": 1}]
     assert "/earlier/<n>/" in ctx.folders
     assert ctx.new_clips_per_commit == CFG.get("improve_recipe.new_clips_per_commit")
