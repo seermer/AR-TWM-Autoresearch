@@ -47,10 +47,13 @@ def stop(proc: subprocess.Popen) -> None:
 
 
 def client(url: str, key: str, timeout_s: float):
-    """The OpenAI client for the server on this machine: no proxy lookup."""
+    """The OpenAI client for the server on this machine: no proxy lookup, and no connection cap (httpx's default
+    is 100): the callers keep as many requests in flight as the server's batch needs."""
     import httpx
     import openai
-    return openai.OpenAI(base_url=f"{url}/v1", api_key=key, http_client=httpx.Client(timeout=timeout_s, trust_env=False))
+    limits = httpx.Limits(max_connections=None, max_keepalive_connections=None)
+    return openai.OpenAI(base_url=f"{url}/v1", api_key=key,
+                         http_client=httpx.Client(timeout=timeout_s, trust_env=False, limits=limits))
 
 
 def caption(client, file: Path, system: str, prompt: str, reasoning_effort: str) -> dict:

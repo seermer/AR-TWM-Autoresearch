@@ -26,9 +26,11 @@ RELEASE_SLACK_MIB = 512          # GPU memory counts as released within this of 
 
 
 def local_client(base_url: str, timeout_s: float, api_key: str) -> OpenAI:
-    """The OpenAI client for a server on this machine: no proxy lookup."""
+    """The OpenAI client for a server on this machine: no proxy lookup, and no connection cap (httpx's default
+    is 100): the callers keep as many requests in flight as the server's batch needs."""
+    limits = httpx.Limits(max_connections=None, max_keepalive_connections=None)
     return OpenAI(base_url=f"{base_url}/v1", api_key=api_key,
-                  http_client=httpx.Client(timeout=timeout_s, trust_env=False))
+                  http_client=httpx.Client(timeout=timeout_s, trust_env=False, limits=limits))
 
 
 def gpu_memory_mib(gpus: list[int]) -> dict[int, int] | None:
