@@ -128,9 +128,9 @@ class Upstream:
 
     @classmethod
     def from_env(cls, environ: Mapping[str, str], **kwargs) -> "Upstream":
-        """OPENAI_BASE_URL, OPENAI_API_KEY, OPENAI_EFFORT, OPENAI_MAX_TOKENS (empty -> not enforced);
+        """OPENAI_BASE_URL, OPENAI_API_KEY, OPENAI_EFFORT, OPENAI_MAX_OUTPUT (empty -> not enforced);
         `kwargs` go to the constructor (timeout_s, wait_s, ...)."""
-        max_tokens = environ.get("OPENAI_MAX_TOKENS")
+        max_tokens = environ.get("OPENAI_MAX_OUTPUT")
         return cls(environ.get("OPENAI_BASE_URL"), environ.get("OPENAI_API_KEY", ""),
                    effort=environ.get("OPENAI_EFFORT") or None,
                    max_tokens=int(max_tokens) if max_tokens else None, **kwargs)
@@ -144,7 +144,8 @@ class Upstream:
             reasoning = body.get("reasoning") if isinstance(body.get("reasoning"), dict) else {}
             body = {**body, "reasoning": {**reasoning, "effort": self.effort}}
         if self.max_tokens and chat:
-            body = {**{k: v for k, v in body.items() if k != "max_tokens"}, "max_completion_tokens": self.max_tokens}
+            # max_tokens: the field every OpenAI-compatible provider reads (DeepSeek reads no other)
+            body = {**{k: v for k, v in body.items() if k != "max_completion_tokens"}, "max_tokens": self.max_tokens}
         elif self.max_tokens:
             body = {**body, "max_output_tokens": self.max_tokens}
         return body

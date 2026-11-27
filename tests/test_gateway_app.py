@@ -330,10 +330,11 @@ def test_gateway_forwards_the_agent_effort_when_none_is_configured(tmp_path):
 
 def test_gateway_enforces_the_configured_output_limit(tmp_path):
     client, caller, seen = _make_with_effort(tmp_path, None, max_tokens=32000)
-    _post(client, caller.token, {"model": "gpt-x", "max_tokens": 10, "messages": [{"role": "user", "content": "hi"}]},
+    _post(client, caller.token, {"model": "gpt-x", "max_completion_tokens": 10,
+                                 "messages": [{"role": "user", "content": "hi"}]},
           path="/v1/chat/completions")
     _post(client, caller.token, {"model": "gpt-x", "input": "hi", "max_output_tokens": 10})
-    assert "max_tokens" not in seen[0] and seen[0]["max_completion_tokens"] == 32000
+    assert "max_completion_tokens" not in seen[0] and seen[0]["max_tokens"] == 32000
     assert seen[1]["max_output_tokens"] == 32000
 
 
@@ -351,10 +352,10 @@ def test_a_non_object_reasoning_field_is_replaced_not_a_crash(tmp_path):
 
 def test_upstream_from_env():
     up = Upstream.from_env({"OPENAI_BASE_URL": "https://llm.example", "OPENAI_API_KEY": "sk-x",
-                            "OPENAI_EFFORT": "low", "OPENAI_MAX_TOKENS": "32000"}, timeout_s=5, wait_s=1)
+                            "OPENAI_EFFORT": "low", "OPENAI_MAX_OUTPUT": "32000"}, timeout_s=5, wait_s=1)
     assert (up._base, up._headers, up.effort, up.max_tokens) == ("https://llm.example",
                                                                  {"Authorization": "Bearer sk-x"}, "low", 32000)
-    up = Upstream.from_env({"OPENAI_EFFORT": "", "OPENAI_MAX_TOKENS": ""}, timeout_s=5, wait_s=1)
+    up = Upstream.from_env({"OPENAI_EFFORT": "", "OPENAI_MAX_OUTPUT": ""}, timeout_s=5, wait_s=1)
     assert (up._base, up.effort, up.max_tokens) == ("https://api.openai.com/v1", None, None)
 
 

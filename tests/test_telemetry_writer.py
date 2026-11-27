@@ -113,7 +113,7 @@ def test_a_stored_file_matching_a_clip_blob_is_a_hard_link(tmp_path):
 def test_redaction_names_come_from_the_env_files_only(tmp_path):
     a, b = tmp_path / "a.env", tmp_path / "b.env"
     a.write_text("HF_TOKEN=hf-file\nPROXY_URL=http://proxy:1\n# OLD_KEY=commented\nEMPTY_KEY=\nBLANK_KEY='  '\n"
-                 "HFK=hfk-value\nPLAIN=not-a-secret\n")
+                 "HFK=hfk-value\nPLAIN=not-a-secret\nOPENAI_MAX_OUTPUT=32000\n")
     b.write_text("VLM_API_KEY=vlm-file\n")
     environ = {"HF_TOKEN": "hf-shell", "OTHER_TOKEN": "outside-env-files", "PLAIN": "x"}
     assert set(telemetry.env_secrets([a, b, tmp_path / "missing.env"], environ)) == {
