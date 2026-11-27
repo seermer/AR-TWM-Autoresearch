@@ -170,7 +170,7 @@ def cut_off(message) -> bool:
 
 
 def unparsable(call: dict, cut: bool) -> ToolMessage:
-    why = ("the reply reached the output limit before its arguments were complete" if cut else
+    why = ("the reply reached the output limit before the call was complete" if cut else
            "its arguments are not valid JSON")
     return ToolMessage(f"Error: {call['name']} was not run: {why}.", name=call["name"] or "",
                        tool_call_id=call["id"], status="error")
@@ -224,7 +224,10 @@ async def run_loop(model, tools: list[BaseTool], system: str | None, messages: l
             await compact()
         if not tools or not (reply.tool_calls or reply.invalid_tool_calls):
             return messages
+        if cut_off(reply):      # a cut-off call can parse with arguments missing: none of them runs
+            messages += [unparsable(c, True) for c in [*reply.tool_calls, *reply.invalid_tool_calls]]
+            continue
         results, submitted = await run_batch(by_name, reply.tool_calls, role, guard)
-        messages += results + [unparsable(c, cut_off(reply)) for c in reply.invalid_tool_calls]
+        messages += results + [unparsable(c, False) for c in reply.invalid_tool_calls]
         if submitted:
             return messages

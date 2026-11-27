@@ -268,8 +268,16 @@ def test_a_call_cut_off_at_the_output_limit_says_so():
     bad = AIMessage(content="", response_metadata={"finish_reason": "length"}, invalid_tool_calls=[
         {"name": "add", "args": '{"a": 1', "id": "c1", "error": None, "type": "invalid_tool_call"}])
     [error] = _tool_results([bad, _ai("recovered")], TOOLS)
-    assert error["content"] == ("Error: add was not run: the reply reached the output limit before its "
-                                "arguments were complete.")
+    assert error["content"] == "Error: add was not run: the reply reached the output limit before the call was complete."
+
+
+def test_no_call_of_a_cut_off_reply_runs_even_when_its_arguments_parse():
+    cut = _ai("", [("add", {"a": 1}, "c1"), ("boom", {"x": 1}, "c2")])
+    cut.response_metadata = {"finish_reason": "length"}
+    errors = _tool_results([cut, _ai("recovered")], TOOLS)
+    assert [(e["tool_call_id"], e["content"]) for e in errors] == [
+        (i, f"Error: {n} was not run: the reply reached the output limit before the call was complete.")
+        for i, n in (("c1", "add"), ("c2", "boom"))]
 
 
 # ---- compaction ----
