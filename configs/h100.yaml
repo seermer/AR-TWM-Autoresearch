@@ -37,7 +37,9 @@ generators:
     attn_type: flash_attn3        # FlashAttention 3 for H3 on H100 GPUs
     config: configs/h3_lightx2v_h100.json   # GPU-resident DiT without block offload
     max_items: 300
-    peak_rss_gib: 100             # host-memory budget in GiB
+    workers: 4                    # 4 groups of 2 GPUs render 130 clips/h, one group of 8 98 (bench_h3_groups.py)
+    gpus_per_worker: 2
+    peak_rss_gib: 100             # host-memory budget in GiB per worker
   ltx25:
     quantization: none            # bf16 weights on the GPU: no host copy, no per-layer streaming
     offload: none

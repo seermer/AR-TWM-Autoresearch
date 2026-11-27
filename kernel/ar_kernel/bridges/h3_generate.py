@@ -1,5 +1,5 @@
-"""Run MiniMax H3 with one torchrun rank per GPU and a shared block-offloaded model.
-Rank zero publishes outputs; any rank failure ends the job."""
+"""Run MiniMax H3 with one worker per GPU group, each a torchrun with a rank per GPU of its group.
+Rank zero of a worker publishes its outputs; any rank failure ends that worker."""
 from __future__ import annotations
 
 import json
@@ -25,11 +25,17 @@ def request_of(item: dict, request: dict, height: int, width: int) -> dict:
 
 def main() -> int:
     job = protocol.load_job()
-    if "RANK" not in os.environ:             # the bridge itself: torchrun sets RANK in each rank
+    if job["worker"] is None:                # the bridge itself: one worker per group
+        return protocol.spawn_workers(job)
+    worker, groups = job["worker"], job["groups"]
+    items = protocol.mine(job["items"], worker, len(groups))
+    if not items:
+        return 0
+    if "RANK" not in os.environ:             # a worker: torchrun sets RANK in each of its ranks
         return subprocess.run([sys.executable, "-m", "torch.distributed.run", "--standalone",
-                               f"--nproc_per_node={len(job['gpus'])}", os.path.abspath(__file__),
-                               "--job", job["file"]]).returncode
-    rank, ranks, p = int(os.environ["RANK"]), len(job["gpus"]), job["paths"]
+                               f"--nproc_per_node={len(groups[worker])}", os.path.abspath(__file__),
+                               "--job", job["file"], "--worker", str(worker)]).returncode
+    rank, ranks, p = int(os.environ["RANK"]), len(groups[worker]), job["paths"]
     out, (height, width) = Path(job["out"]), p["size"]
     requests = json.loads(Path(p["requests"]).read_text(encoding="utf-8"))
     messages = protocol.messages(job) if rank == 0 else None
@@ -50,7 +56,7 @@ def main() -> int:
     if messages:
         messages.send("ready", info={"load_s": round(time.monotonic() - t0, 2)})
 
-    for item in job["items"]:
+    for item in items:
         index, started = item["index"], time.time()
         logs = [str(protocol.log_path(job, f"{index}.rank{r}")) for r in range(ranks)]
         if messages:

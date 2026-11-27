@@ -156,8 +156,9 @@ def item(**over):
 
 
 @pytest.fixture
-def h3_env(tmp_path, monkeypatch):
-    """The real H3Backend, with h3_generate.py (and its torchrun) swapped for the fake bridge."""
+def h3_env(tmp_path, monkeypatch, request):
+    """The real H3Backend, with h3_generate.py (and its torchrun) swapped for the fake bridge; an indirect
+    parameter gives its config overrides."""
     monkeypatch.setattr(h3, "H3_BRIDGE", FAKE)
     monkeypatch.setattr(h3, "checked_repo", lambda *a: None)
     (tmp_path / "adaln").mkdir()
@@ -169,7 +170,7 @@ def h3_env(tmp_path, monkeypatch):
     ws.mkdir(); staging.mkdir()
     Image.new("RGB", DEFAULT, (10, 20, 30)).save(ws / "first.png")
     Image.new("RGB", OTHER, (30, 20, 10)).save(ws / "other.png")
-    q.register(H3Backend(h3_cfg(config=str(config)), tmp_path / "run", [0, 1, 4, 5], reg,
+    q.register(H3Backend(h3_cfg(config=str(config), **getattr(request, "param", {})), tmp_path / "run", [0, 1, 4, 5], reg,
                          gpu_memory=lambda g: {i: 100 for i in g}))
     caller = reg.issue(node="n1", phase="improve_recipe", attempt=1, workspace_host=ws, staging_host=staging)
     yield q, caller, staging
@@ -244,10 +245,20 @@ def test_h3_produces_a_silent_clip_with_its_annotation(h3_env):
     assert w["prompt"].startswith("For the target video, at 0.00 seconds") and w["frames"] == 192
     assert w["image"].endswith("/in/1_image.png")
     assert by[1]["candidate"]["frames"] == 192 and by[1]["candidate"]["seconds"] == 8.0
-    assert w["gpus"] == "0,1,4,5"                                 # one bridge with every GPU
+    assert w["gpus"] == "0,1,4,5"                                 # one group with every GPU
     assert w["weights"] == str(REAL.repo_root / REAL.get("generators.h3.weights"))
     assert w["config"]["parallel"] == {"seq_p_size": 4}          # a rank per GPU
     assert w["config"]["attn_type"] == REAL.get("generators.h3.attn_type")
+
+
+@pytest.mark.parametrize("h3_env", [{"workers": 2, "gpus_per_worker": 2}], indirect=True)
+def test_h3_groups_share_the_items_each_with_a_rank_per_gpu_of_its_group(h3_env):
+    q, caller, _ = h3_env
+    out = q.wait(caller, submit(q, caller, [item(seed=i) for i in range(3)])["job_id"], 120)
+    assert out["state"] == "done", out
+    workers = {i["index"]: i["worker"] for i in job_result(out)["items"]}
+    assert {i: w["gpus"] for i, w in workers.items()} == {0: "0,1", 1: "4,5", 2: "0,1"}
+    assert all(w["config"]["parallel"] == {"seq_p_size": 2} for w in workers.values())
 
 
 def test_h3_finish_refuses_a_render_of_the_wrong_size_or_length(tmp_path):

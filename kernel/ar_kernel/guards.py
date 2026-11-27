@@ -74,7 +74,7 @@ def gpu_total_gib(gpus: list[int]) -> dict[int, int] | None:
     return {g: total[g] for g in gpus if g in total}
 
 
-WORKER_TOOLS = ("annotate", "images", "generators.wan22", "generators.ltx25")
+WORKER_TOOLS = ("annotate", "images", "generators.wan22", "generators.ltx25", "generators.h3")
 
 
 def check_tools_fit(cfg, gpus: list[int], totals=gpu_total_gib,

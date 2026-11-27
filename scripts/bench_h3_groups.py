@@ -45,6 +45,7 @@ def gpu_sampler(stop: threading.Event, peak: dict) -> None:
 
 
 def run_layout(cfg: KernelConfig, root: Path, gpus: list[int], size: int, clips: int) -> dict:
+    """One rollout_h3 job with its GPUs in groups of `size`, as the backend writes it."""
     block = cfg.get("generators.h3")
     groups = [gpus[k:k + size] for k in range(0, len(gpus), size)]
     config = json.loads((cfg.repo_root / block["config"]).read_text())
@@ -52,51 +53,41 @@ def run_layout(cfg: KernelConfig, root: Path, gpus: list[int], size: int, clips:
     config["attn_type"] = block["attn_type"]
     config["parallel"]["seq_p_size"] = size
     frames = clip_frames(None, *block["frames"])
-    works, threads, codes = [], [], {}
-    for g, group in enumerate(groups):
-        work = root / f"size{size}" / f"group{g}"
-        (work / "out").mkdir(parents=True)
-        mine = [item(i) for i in range(g, clips, len(groups))]
-        requests = {str(it["index"]): {"prompt": build_prompt(it, turn_starts(frames, len(it["turns"]))),
-                                       "frames": frames} for it in mine}
-        (work / "requests.json").write_text(json.dumps(requests))
-        (work / "lightx2v.json").write_text(json.dumps(config))
-        job = {"tool": "rollout_h3", "items": mine, "gpus": group, "work": str(work), "out": str(work / "out"),
-               "paths": {"weights": str(cfg.repo_root / block["weights"]), "requests": str(work / "requests.json"),
-                         "config": str(work / "lightx2v.json"), "size": [SIZE[1], SIZE[0]]}}
-        (work / "job.json").write_text(json.dumps(job))
-        env = {"PYTORCH_CUDA_ALLOC_CONF": "expandable_segments:True", "DTYPE": "BF16",
-               "TOKENIZERS_PARALLELISM": "false", "HF_HUB_OFFLINE": "1",
-               "CUDA_VISIBLE_DEVICES": ",".join(map(str, group)), "CUDA_DEVICE_ORDER": "PCI_BUS_ID"}
-
-        def launch(g=g, work=work, env=env):
-            codes[g] = run_in_env(block["env"], ["python", str(H3_BRIDGE), "--job", str(work / "job.json")],
-                                  cwd=work, extra_env=env, log_path=work / "bridge.log").returncode
-        works.append(work)
-        threads.append(threading.Thread(target=launch))
+    work = root / f"size{size}"
+    (work / "out").mkdir(parents=True)
+    items = [item(i) for i in range(clips)]
+    requests = {str(it["index"]): {"prompt": build_prompt(it, turn_starts(frames, len(it["turns"]))),
+                                   "frames": frames} for it in items}
+    (work / "requests.json").write_text(json.dumps(requests))
+    (work / "lightx2v.json").write_text(json.dumps(config))
+    job = {"tool": "rollout_h3", "args": {}, "items": items, "gpus": gpus, "groups": groups, "work": str(work),
+           "out": str(work / "out"),
+           "paths": {"weights": str(cfg.repo_root / block["weights"]), "requests": str(work / "requests.json"),
+                     "config": str(work / "lightx2v.json"), "size": [SIZE[1], SIZE[0]]}}
+    (work / "job.json").write_text(json.dumps(job))
+    env = {"PYTORCH_CUDA_ALLOC_CONF": "expandable_segments:True", "DTYPE": "BF16", "TOKENIZERS_PARALLELISM": "false",
+           "HF_HUB_OFFLINE": "1", "CUDA_VISIBLE_DEVICES": ",".join(map(str, gpus)), "CUDA_DEVICE_ORDER": "PCI_BUS_ID"}
     peak, stop = {}, threading.Event()
     sampler = threading.Thread(target=gpu_sampler, args=(stop, peak), daemon=True)
     sampler.start()
     started = time.time()
-    for t in threads:
-        t.start()
-    for t in threads:
-        t.join()
+    code = run_in_env(block["env"], ["python", str(H3_BRIDGE), "--job", str(work / "job.json")],
+                      cwd=work, extra_env=env, log_path=work / "bridge.log").returncode
     stop.set()
     wall = time.time() - started
-    loads, per_clip, ends, failed = [], [], [], []
-    for g, work in enumerate(works):
-        msgs = [json.loads(line) for line in (work / "messages.jsonl").read_text().splitlines()] \
-            if (work / "messages.jsonl").exists() else []
+    loads, per_clip, rendered, failed = [], [], 0, []
+    for path in sorted(work.glob("messages*.jsonl")):            # one file per worker
+        msgs = [json.loads(line) for line in path.read_text().splitlines()]
         loads += [m["info"]["load_s"] for m in msgs if m["type"] == "ready"]
         done = [m for m in msgs if m["type"] == "item"]
-        failed += [f"group {g} item {m['index']}: {m['error']}" for m in done if not m["ok"]]
+        failed += [f"item {m['index']}: {m['error']}" for m in done if not m["ok"]]
+        failed += [f"worker {m['worker']} exited {m['exit_code']}: see {work / 'logs'}"
+                   for m in msgs if m["type"] == "worker_exit" and m["exit_code"]]
         ok = [m for m in done if m["ok"]]
-        per_clip += [m["info"]["seconds"] for m in ok[1:]]          # each group's first clip may warm up
-        ends += [m["ended"] for m in ok]
-        if codes.get(g):
-            failed.append(f"group {g} exited {codes[g]}: see {work / 'bridge.log'} and {work / 'logs'}")
-    rendered = len(ends)
+        per_clip += [m["ended"] - m["started"] for m in ok[1:]]  # each worker's first clip may warm up
+        rendered += len(ok)
+    if code:
+        failed.append(f"the bridge exited {code}: see {work / 'bridge.log'}")
     s = sum(per_clip) / len(per_clip) if per_clip else None
     return {"gpus_per_group": size, "groups": len(groups), "clips": rendered, "wall_s": round(wall),
             "load_s": max(loads) if loads else None, "s_per_clip_per_group": round(s, 1) if s else None,

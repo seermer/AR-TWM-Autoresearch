@@ -29,7 +29,7 @@ def _fit(cfg, gpus, cards=24, limit=None, host_gib=251):
 
 
 def test_enabled_tools_must_fit_the_runs_cards():
-    h3 = {"enabled": True, "min_total_gpu_gib": 96}
+    h3 = {"enabled": True, "min_total_gpu_gib": 96, "workers": 1}
     ltx = {"enabled": True, "min_total_gpu_gib": 48, "workers": 2}
     _fit(_fit_cfg(h3=h3, ltx25=ltx), [0, 1, 2, 3])
     with pytest.raises(GpuPolicyError) as exc:                       # two 24 GiB cards
@@ -43,7 +43,7 @@ def test_enabled_tools_must_fit_the_runs_cards():
 
 
 def test_enabled_tools_must_fit_each_card():
-    h3 = {"enabled": True, "min_total_gpu_gib": 96, "min_gpu_gib": 24}
+    h3 = {"enabled": True, "min_total_gpu_gib": 96, "min_gpu_gib": 24, "workers": 1}
     _fit(_fit_cfg(h3=h3), [0, 1, 2, 3])
     with pytest.raises(GpuPolicyError) as exc:                       # 8 x 16 GiB: enough in total, not per card
         _fit(_fit_cfg(h3=h3, wan22={"enabled": False, "min_gpu_gib": 999}), list(range(8)), cards=16)
@@ -65,7 +65,7 @@ def test_workers_and_tensor_parallel_must_fit_the_gpu_count():
 
 def test_each_tool_must_fit_host_ram_alone():
     ltx = {"enabled": True, "workers": 3, "peak_rss_gib": 40, "shared_gib": 36}     # 120 + 36 + 72 = 228
-    h3 = {"enabled": True, "peak_rss_gib": 140}                                     # one job: 140 + 72
+    h3 = {"enabled": True, "peak_rss_gib": 140, "workers": 1}                       # one worker: 140 + 72
     _fit(_fit_cfg(ltx25=ltx, h3=h3), [0, 1, 2, 3])
     with pytest.raises(GpuPolicyError) as exc:
         _fit(_fit_cfg(ltx25={**ltx, "workers": 4}, h3=h3), [0, 1, 2, 3])
@@ -93,7 +93,7 @@ def test_a_config_without_the_explicit_keys_names_them():
     with pytest.raises(GpuPolicyError, match=r"needs an int for captioner.min_gpu_gib, generators.h3.min_total_gpu_gib, "
                                              r"generators.h3.min_gpu_gib$"):
         _fit(_fit_cfg(captioner={"min_gpu_gib": None}, h3={"enabled": True, "min_total_gpu_gib": None,
-                                                           "min_gpu_gib": None},
+                                                           "min_gpu_gib": None, "workers": 1},
                       wan22={"enabled": False, "min_gpu_gib": None}), [0, 1, 2, 3])
 
 

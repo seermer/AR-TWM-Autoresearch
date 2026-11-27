@@ -9,7 +9,7 @@ from .. import fs, subproc
 from ..data.annotation import FIRST_TURN_FRAMES, FPS, SWITCH, sentence
 from ..data.probe import probe_video
 from ..faults import KernelFault
-from .gpu_jobs import IMAGE_EXTS, GpuJob
+from .gpu_jobs import IMAGE_EXTS, GpuJob, split_gpus
 from .rollouts import SIZE, check_published, check_turn_item, checked_repo, item_annotation
 from .server import ToolError
 
@@ -137,7 +137,8 @@ def build_prompt(item: dict, starts: list[int]) -> str:
 
 
 class H3Backend(GpuJob):
-    """rollout_h3: a bridge that runs torchrun with a rank on every GPU of the run (sequence parallel)."""
+    """rollout_h3: a bridge that runs one torchrun per GPU group, with a rank on every GPU of its group
+    (sequence parallel); the groups share the items."""
     name = tool = "rollout_h3"
     kind = "rollout"
     generator = "minimax-h3"
@@ -194,12 +195,13 @@ class H3Backend(GpuJob):
             raise KernelFault(f"no AdaLN cache at {cache}: build it once (README, model weights)")
         config["adaln_cache_dir"] = str(cache)
         config["attn_type"] = self.block["attn_type"]
-        config["parallel"]["seq_p_size"] = len(self.gpus)
+        groups = split_gpus(self.gpus, int(self.block["gpus_per_worker"]), int(self.block["workers"]))
+        config["parallel"]["seq_p_size"] = len(groups[0])
         fs.write_text(work / "lightx2v.json", json.dumps(config))
         return {"bridge": H3_BRIDGE, "env": self.block["env"],
                 "env_vars": {"PYTORCH_CUDA_ALLOC_CONF": "expandable_segments:True", "DTYPE": "BF16",
                              "TOKENIZERS_PARALLELISM": "false", "HF_HUB_OFFLINE": "1"},
-                "job": {"paths": {"weights": str(self.cfg.repo_root / self.block["weights"]),
+                "job": {"groups": groups, "paths": {"weights": str(self.cfg.repo_root / self.block["weights"]),
                                   "requests": str(work / "requests.json"), "config": str(work / "lightx2v.json"),
                                   "size": [SIZE[1], SIZE[0]]}}}
 
