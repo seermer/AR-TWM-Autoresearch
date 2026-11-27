@@ -282,6 +282,19 @@ def test_a_reply_cut_off_at_the_output_limit_is_reminded_of_that(orch):
         "Your last message was cut off at the output limit.", o.REMIND.format(tool="submit_coder")]
 
 
+def test_replies_cut_off_in_their_calls_use_up_the_reminders(orch):
+    from langchain_core.messages import AIMessage
+    o, replies, seen = orch
+    cut = AIMessage(content="", response_metadata={"finish_reason": "length"},
+                    tool_calls=[{"name": "submit_coder", "args": {}, "id": "c1", "type": "tool_call"}])
+    replies["coder"] = [cut] * 5
+    role = o.Role("coder", lambda scratch: "C", [], "submit_coder", Schema.Report)
+    with pytest.raises(o.NoSubmission, match="after 4 reminders"):
+        asyncio.run(role.run("task"))
+    assert [m.content for m in seen[-1][1] if m.type == "human"][1:] == [o.REMIND_CUT] * 4
+    assert role.value is None                       # the cut-off submit never ran
+
+
 def test_a_check_refuses_a_submission_or_adds_to_it(orch):
     from langchain_core.tools import ToolException
     o, replies, seen = orch

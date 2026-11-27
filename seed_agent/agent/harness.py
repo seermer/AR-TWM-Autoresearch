@@ -214,7 +214,7 @@ def bind(model, tools: list[BaseTool]):
 async def run_loop(model, tools: list[BaseTool], system: str | None, messages: list[AnyMessage], *, role: str,
                    compact_at: float, context_window: int, guard: Guard | None = None,
                    compact: Callable[[], Awaitable[None]] | None = None) -> list[AnyMessage]:
-    """Extend history until an ordinary reply or an accepted submission."""
+    """Extend history until an ordinary reply, a reply cut off at the output limit, or an accepted submission."""
     by_name = {t.name: t for t in tools}
     head = [SystemMessage(content=system)] if system is not None else []
     while True:
@@ -226,7 +226,7 @@ async def run_loop(model, tools: list[BaseTool], system: str | None, messages: l
             return messages
         if cut_off(reply):      # a cut-off call can parse with arguments missing: none of them runs
             messages += [unparsable(c, True) for c in [*reply.tool_calls, *reply.invalid_tool_calls]]
-            continue
+            return messages
         results, submitted = await run_batch(by_name, reply.tool_calls, role, guard)
         messages += results + [unparsable(c, False) for c in reply.invalid_tool_calls]
         if submitted:

@@ -94,7 +94,8 @@ class Role:
         self.messages.append(HumanMessage(content=briefing if len(self.messages) else self.pinned))
         for k in range(REMINDERS + 1):
             if k:
-                remind = REMIND_CUT if cut_off(self.messages[-1]) else REMIND.format(tool=self.submit)
+                last = next((m for m in reversed(self.messages) if isinstance(m, AIMessage)), None)
+                remind = REMIND_CUT if last is not None and cut_off(last) else REMIND.format(tool=self.submit)
                 self.messages.append(HumanMessage(content=remind))
             self.messages = await run_loop(self.model, self.tools, self.system, self.messages, role=self.name,
                                            compact_at=COMPACT_AT, context_window=CONTEXT_WINDOW,
