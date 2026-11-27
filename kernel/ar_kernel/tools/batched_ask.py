@@ -11,10 +11,11 @@ from PIL import Image
 
 from .. import fs, telemetry
 from ..subproc import free_port
+from .answer_cache import AnswerCache
 from .context import PathError, clip_host_path, container_path, input_error, open_file
 from .gpu_jobs import items_schema, prepare_media, run_bridge
 from .server import ToolError, listed, refuse
-from .vllm_server import gpu_memory_mib, serve_command
+from .vllm_server import concurrent_requests, gpu_memory_mib, serve_command
 
 TOOL = "batched_ask"
 BRIDGE = Path(__file__).resolve().parents[1] / "bridges" / "ask_vllm.py"
@@ -54,18 +55,24 @@ class BatchedAskBackend:
         c = self.cfg.get("captioner")
         caller, work, media = prepare_media(self, job)
         queries = job.args["queries"]
+        cache = AnswerCache(self.run_dir, TOOL, {"model": c["model"], "reasoning_effort": self.block["reasoning_effort"]})
         results: dict[int, dict] = {}
-        items = []
+        items, keys = [], {}
         for i, query in enumerate(queries):
-            files = []
+            files, images = [], []
             try:
                 for k, path in enumerate(query["images"]):
                     dst = media / f"{i}_{k}.jpg"
-                    fs.write_bytes(dst, downscaled(caller, path, self.max_side))
+                    images.append(downscaled(caller, path, self.max_side))
+                    fs.write_bytes(dst, images[-1])
                     files.append(str(dst))
             except (PathError, OSError, ValueError, Image.DecompressionBombError) as exc:
                 telemetry.error(exc, "the query's input error")
                 results[i] = {"error": input_error(exc)[:500]}
+                continue
+            keys[i] = cache.key(query["question"], *images)
+            if (got := cache.get(keys[i], job=job.id, query=i)) is not None:
+                results[i] = {"answer": got["answer"]}
                 continue
             items.append({"index": i, "question": query["question"], "images": files})
         ran = {"ready": None, "gpu_memory_mib": None, "gpu_memory_released": None}
@@ -74,11 +81,14 @@ class BatchedAskBackend:
                 port = free_port()
                 spec = {"bridge": BRIDGE, "env": c["env"], "job": {
                     "serve": {"argv": self.server_command(port, media), "env": {"HF_HUB_OFFLINE": "1"}, "port": port},
-                    "concurrent_requests": c["concurrent_requests"],
+                    "concurrent_requests": concurrent_requests(c, self.gpus),
                     **{k: self.block[k] for k in ("request_timeout_s", "reasoning_effort")}}}
 
                 def row(m: dict) -> dict:     # the agent gets the answer; the reasoning stays in the messages
-                    return {"answer": m["info"]["answer"]} if m["ok"] else {"error": m["error"][:500]}   # whole in telemetry
+                    if not m["ok"]:
+                        return {"error": m["error"][:500]}     # whole in telemetry
+                    cache.put(keys[m["index"]], {"answer": m["info"]["answer"], "job": job.id})
+                    return {"answer": m["info"]["answer"]}
 
                 ran = run_bridge(self, job, work, spec, items, cancel, report, row, done=len(results))
                 for i, r in ran["rows"].items():

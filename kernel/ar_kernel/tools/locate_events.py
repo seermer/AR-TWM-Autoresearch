@@ -1,4 +1,4 @@
-"""Locate clip events on a 24-fps grid through a fresh local vision server per job."""
+"""Locate clip events on every third frame of the 24-fps grid through a fresh local vision server per job."""
 from __future__ import annotations
 
 import threading
@@ -11,14 +11,17 @@ from .. import fs, telemetry
 from ..data.annotation import FPS
 from ..data.probe import readable_video
 from ..subproc import free_port
+from .answer_cache import AnswerCache
 from .context import PathError, clip_host_path, container_path, input_error, stage_clip
 from .gpu_jobs import clip_result, items_schema, prepare_media, run_bridge
 from .server import ToolError, listed, refuse
-from .vllm_server import gpu_memory_mib, serve_command
+from .vllm_server import concurrent_requests, gpu_memory_mib, serve_command
 
 TOOL = "locate_events"
 BRIDGE = Path(__file__).resolve().parents[1] / "bridges" / "locate_vllm.py"
-LEAD_FRAMES = 6         # a span starts this many frames before the first frame its event holds in: early beats late
+EVERY = 3               # the model reads every third frame of the training grid
+SAMPLE_FPS = FPS / EVERY
+LEAD_FRAMES = 2         # a span starts this many read frames before the first one its event holds in: early beats late
 SYSTEM = (
     "You are the frame reader of a video research pipeline. Each request gives one frame of a video and names one "
     "event. Say what the frame shows about the event.\n\n"
@@ -47,9 +50,9 @@ def best_span(there: list[bool]) -> tuple[int, int, int] | None:
     return best
 
 
-def spans(events: list[str], answers: list[list[dict]]) -> list[dict]:
-    """Per event: when it starts and ends in the clip (or null), and for how many seconds of the clip the
-    answers disagree. `answers[n][k]` is the answer about event n in frame k."""
+def spans(events: list[str], answers: list[list[dict]], length_s: float) -> list[dict]:
+    """Per event: when it starts and ends in the clip of `length_s` seconds (or null), and for how many seconds of
+    the clip the answers disagree. `answers[n][k]` is the answer about event n in read frame k."""
     out = []
     for text, per in zip(events, answers):
         found = best_span([a["happening_now"] or a["already_happened"] for a in per])
@@ -57,8 +60,9 @@ def spans(events: list[str], answers: list[list[dict]]) -> list[dict]:
             out.append({"event": text, "start_s": None, "end_s": None, "disagreeing_s": 0})
             continue
         first, last, off = found
-        out.append({"event": text, "start_s": round(max(0, first - LEAD_FRAMES) / FPS, 4),
-                    "end_s": round((last + 1) / FPS, 4), "disagreeing_s": round(off / FPS, 4)})
+        out.append({"event": text, "start_s": round(max(0, first - LEAD_FRAMES) / SAMPLE_FPS, 4),
+                    "end_s": round(min((last + 1) / SAMPLE_FPS, length_s), 4),
+                    "disagreeing_s": round(off / SAMPLE_FPS, 4)})
     return out
 
 
@@ -79,8 +83,10 @@ class LocateEventsBackend:
     def run(self, job, cancel: threading.Event, report) -> dict:
         c = self.cfg.get("captioner")
         caller, work, media = prepare_media(self, job)
+        cache = AnswerCache(self.run_dir, TOOL, {"model": c["model"], "system": SYSTEM, "fps": FPS, "every": EVERY,
+                                                 **{k: self.block[k] for k in ("frame_width", "reasoning_effort")}})
         results: dict[str, dict] = {}
-        items = []
+        items, keys, known, length = [], {}, {}, {}      # known: per item, the answers already held for each event
         for i, item in enumerate(job.args["items"]):
             video = item["video"]
             dst = media / f"{i}{Path(video).suffix}"
@@ -95,21 +101,38 @@ class LocateEventsBackend:
                 telemetry.error(exc, "the item's error")
                 results[video] = {"error": f"{type(exc).__name__}: {exc}"[:500]}
                 continue
-            items.append({"index": i, "video": str(dst), "width": info.width, "height": info.height,
-                          "events": item["events"]})
+            data, length[i] = dst.read_bytes(), info.frames / info.fps
+            keys[i] = {e: cache.key(data, e) for e in item["events"]}
+            known[i] = {e: got["answers"] for e in item["events"]
+                        if (got := cache.get(keys[i][e], job=job.id, video=video, event=e)) is not None}
+            ask = [e for e in item["events"] if e not in known[i]]
+            if ask:
+                items.append({"index": i, "video": str(dst), "width": info.width, "height": info.height,
+                              "events": ask})
+            else:
+                results[video] = {"events": spans(item["events"], [known[i][e] for e in item["events"]], length[i])}
         ran = {"ready": None, "gpu_memory_mib": None, "gpu_memory_released": None}
         try:
             if items:
                 port = free_port()
                 spec = {"bridge": BRIDGE, "env": c["env"], "job": {
                     "serve": {"argv": self.server_command(port), "env": {"HF_HUB_OFFLINE": "1"}, "port": port},
-                    "system": SYSTEM, "fps": FPS, "concurrent_requests": c["concurrent_requests"],
+                    "system": SYSTEM, "fps": FPS, "every": EVERY, "concurrent_requests": concurrent_requests(c, self.gpus),
                     **{k: self.block[k] for k in ("frame_width", "request_timeout_s", "reasoning_effort")}}}
                 events = {item["index"]: item["events"] for item in items}
+                staged = {item["index"]: Path(item["video"]) for item in items}
 
                 def row(m: dict) -> dict:     # the agent gets the spans; each frame's answer stays in the messages
-                    return {"events": spans(events[m["index"]], m["info"]["answers"])} if m["ok"] \
-                        else {"error": m["error"][:500]}     # whole in telemetry
+                    if not m["ok"]:
+                        return {"error": m["error"][:500]}     # whole in telemetry
+                    i = m["index"]
+                    now = staged[i].read_bytes()        # a link to the agent's file: it may have been rewritten
+                    for e, answers in zip(events[i], m["info"]["answers"]):
+                        if cache.key(now, e) == keys[i][e]:
+                            cache.put(keys[i][e], {"answers": answers, "job": job.id})
+                        known[i][e] = answers
+                    asked = job.args["items"][i]["events"]
+                    return {"events": spans(asked, [known[i][e] for e in asked], length[i])}
 
                 ran = run_bridge(self, job, work, spec, items, cancel, report, row, done=len(results))
                 for i, r in ran["rows"].items():

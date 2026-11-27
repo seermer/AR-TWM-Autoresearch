@@ -22,10 +22,12 @@ class Answer(BaseModel):
     already_happened: bool
 
 
-def decode(video: str, width: int, height: int, frame_width: int, fps: int) -> list[Image.Image]:
-    """The clip's frames at `fps` (the training grid), `frame_width` pixels wide; (width, height) is the clip's."""
+def decode(video: str, width: int, height: int, frame_width: int, fps: int, every: int) -> list[Image.Image]:
+    """Every `every`-th frame from the first of the clip at `fps` (the training grid), `frame_width` pixels wide;
+    (width, height) is the clip's."""
     h = round(height * frame_width / width / 2) * 2
-    raw = subprocess.run(["ffmpeg", "-v", "error", "-i", video, "-vf", f"fps={fps},scale={frame_width}:{h}",
+    raw = subprocess.run(["ffmpeg", "-v", "error", "-i", video, "-vf",
+                          f"fps={fps},select=not(mod(n\\,{every})),scale={frame_width}:{h}", "-fps_mode", "passthrough",
                           "-f", "rawvideo", "-pix_fmt", "rgb24", "-"], capture_output=True, check=True).stdout
     size = frame_width * h * 3
     return [Image.frombytes("RGB", (frame_width, h), raw[i:i + size]) for i in range(0, len(raw) - size + 1, size)]
@@ -57,7 +59,8 @@ def main() -> int:
     starts = {}
 
     def frames(item) -> list[str]:
-        return [data_url(f) for f in decode(item["video"], item["width"], item["height"], job["frame_width"], job["fps"])]
+        return [data_url(f) for f in decode(item["video"], item["width"], item["height"], job["frame_width"], job["fps"],
+                                            job["every"])]
 
     def failed(index, exc) -> None:
         messages.send("item", index=index, ok=False, error=f"{type(exc).__name__}: {exc}",

@@ -13,7 +13,7 @@ from ..subproc import free_port
 from .context import PathError, clip_host_path, container_path, input_error, stage_clip
 from .gpu_jobs import clip_result, prepare_media, run_bridge
 from .server import FROM_FILE, ToolError, listed, refuse
-from .vllm_server import gpu_memory_mib, serve_command
+from .vllm_server import concurrent_requests, gpu_memory_mib, serve_command
 
 TOOL = "caption_videos"
 BRIDGE = Path(__file__).resolve().parents[1] / "bridges" / "caption_vllm.py"
@@ -62,8 +62,8 @@ class CaptionBackend:
         paths = list(clips)
         spec = {"bridge": BRIDGE, "env": c["env"], "job": {
             "serve": {"argv": self.server_command(port, media), "env": {"HF_HUB_OFFLINE": "1"}, "port": port},
-            "system": SYSTEM, "prompt": job.args["prompt"], **{k: c[k] for k in (
-                "concurrent_requests", "clip_timeout_s", "reasoning_effort")}}}
+            "system": SYSTEM, "prompt": job.args["prompt"], "concurrent_requests": concurrent_requests(c, self.gpus),
+            **{k: c[k] for k in ("clip_timeout_s", "reasoning_effort")}}}
 
         def row(m: dict) -> dict:           # the agent gets the caption; the reasoning stays in the messages
             return {"caption": m["info"]["caption"]} if m["ok"] else {"error": m["error"][:2000]}   # whole in telemetry

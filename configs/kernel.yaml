@@ -91,8 +91,7 @@ captioner:                       # caption_videos GPU job: a local vLLM server, 
   # max-size videos.
   max_model_len: 81920
   gpu_memory_utilization: 0.90
-  max_num_seqs: 20
-  concurrent_requests: 20        # clips (locate_events: frames) sent at once; the server batches them
+  max_num_seqs: 20               # per engine; the tools keep 10% more requests (at most 20) in flight
   # The encoder cache must cover a full sampled video, including odd frame counts.
   max_num_batched_tokens: 32768
   reasoning_parser: qwen3        # the model reasons; its reasoning is recorded per clip, not returned
@@ -109,7 +108,7 @@ locate_events:                   # locate_events GPU job: the captioner's model,
   frame_width: 960               # pixels of one frame, the image of one request
   request_timeout_s: 300         # one frame
 batched_ask:                     # batched_ask GPU job: the captioner's model, asked stand-alone questions with images
-  max_queries: 100               # per job
+  max_queries: 1200              # per job
   max_images_per_query: 8
   max_image_side: 1024           # px; larger images are downscaled before they are sent
   reasoning_effort: low          # sent with each request (low / medium / xhigh)

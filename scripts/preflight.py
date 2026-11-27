@@ -45,7 +45,7 @@ from ar_kernel.tools.h3 import H3Backend
 from ar_kernel.tools.images import ImageBackend
 from ar_kernel.tools.jobs import JobQueue
 from ar_kernel.tools.rollouts import AlayaWorldBackend, Ltx25Backend
-from ar_kernel.tools.vllm_server import VllmServer, gpu_memory_mib, local_client, serve_command
+from ar_kernel.tools.vllm_server import VllmServer, concurrent_requests, gpu_memory_mib, local_client, serve_command
 from ar_kernel.train.gate import Gate, resolve_config
 from ar_kernel.train.recipe import lora_of
 from ar_kernel.train.runner import TrainRunner
@@ -123,9 +123,9 @@ class Preflight:
     def vllm(self):
         """One captioner server for all its uses: launched with the local judge's media limits (the most per
         prompt) and a media folder, it gets caption_videos', locate_events' and the judge's requests, each kind
-        `concurrent_requests` at once. The tools launch the same command with smaller limits."""
+        as many at once as the tools keep in flight. The tools launch the same command with smaller limits."""
         c = self.cfg.get("captioner")
-        n = int(c["concurrent_requests"])
+        n = concurrent_requests(c, self.gpus)
         media = self.run_dir / "vllm_media"
         media.mkdir()
         clips = []

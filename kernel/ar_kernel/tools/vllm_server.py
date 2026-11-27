@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import secrets
 import subprocess
 import threading
@@ -137,6 +138,13 @@ def parallelism(gpus: list[int], tensor_parallel: int) -> tuple[int, int]:
     if tp * dp < len(gpus):
         log.warning("vLLM uses %d of the %d passed GPUs (tensor-parallel %d)", tp * dp, len(gpus), tp)
     return tp, dp
+
+
+def concurrent_requests(c: dict, gpus: list[int]) -> int:
+    """Requests a client keeps in flight: every engine's max_num_seqs and 10% more (at most 20), so the
+    scheduler always has a request waiting."""
+    n = c["max_num_seqs"] * parallelism(gpus, c["tensor_parallel"])[1]
+    return n + min(20, math.ceil(n / 10))
 
 
 def serve_command(c: dict, gpus: list[int], port: int, served_name: str,

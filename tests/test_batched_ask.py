@@ -65,6 +65,19 @@ def test_answers_come_back_in_the_order_given_and_a_failed_query_leaves_the_othe
     assert not (folder / "media").exists()
 
 
+def test_an_answer_given_before_in_the_run_comes_from_the_cache_and_an_error_is_asked_again(env):
+    q, caller, run = env
+    Image.new("RGB", (64, 64), (0, 0, 200)).save(caller.workspace_host / "blue.png")
+    first = [{"question": "What is 2+2?"}, {"question": "EMPTY"}, {"question": "What is this?", "images": ["big.png"]}]
+    q.wait(caller, ba.submit(q, caller, first)["job_id"], 120)
+    again = [*first, {"question": "What is this?", "images": ["blue.png"]}]
+    out = q.wait(caller, ba.submit(q, caller, again)["job_id"], 120)
+    assert job_result(out)["answers"] == [{"answer": "What is 2+2? [0 images]"}, {"error": "empty answer"},
+                                          {"answer": "What is this? [1 images]"}, {"answer": "What is this? [1 images]"}]
+    kept = (job_folder(run, out["id"]) / "messages.jsonl").read_text().splitlines()
+    assert sorted(json.loads(m)["index"] for m in kept if json.loads(m)["type"] == "item") == [1, 3]
+
+
 def test_an_image_gone_before_the_job_runs_is_that_querys_error(env):
     q, caller, _ = env
     with q.gpu_lock:

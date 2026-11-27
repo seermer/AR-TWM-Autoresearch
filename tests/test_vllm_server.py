@@ -6,7 +6,7 @@ import pytest
 
 from ar_kernel.config import KernelConfig
 from ar_kernel.tools.server import ToolError
-from ar_kernel.tools.vllm_server import VllmServer, parallelism, serve_command
+from ar_kernel.tools.vllm_server import VllmServer, concurrent_requests, parallelism, serve_command
 
 CFG = KernelConfig.load().get("captioner")
 
@@ -44,6 +44,11 @@ def test_a_non_power_of_two_count_warns_about_idle_gpus(caplog):
     with caplog.at_level("WARNING"):
         parallelism([0, 1, 2, 3, 4, 5], 4)
     assert "4 of the 6" in caplog.text
+
+
+@pytest.mark.parametrize("seqs, gpus, tp, n", [(20, 4, 4, 22), (5, 4, 4, 6), (20, 8, 4, 44), (256, 8, 8, 276)])
+def test_clients_keep_every_engines_batch_and_a_margin_of_at_most_20_in_flight(seqs, gpus, tp, n):
+    assert concurrent_requests({"max_num_seqs": seqs, "tensor_parallel": tp}, list(range(gpus))) == n
 
 
 def test_serve_command_names_the_model_and_omits_the_media_path_when_none():

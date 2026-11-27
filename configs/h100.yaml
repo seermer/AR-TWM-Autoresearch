@@ -22,7 +22,6 @@ captioner:
   peak_rss_gib: 215              # host-memory budget in GiB, excluding reclaimable page cache
   gpu_memory_utilization: 0.9
   max_num_seqs: 256              # vLLM's recipe value; fewer can fail the hybrid-attention cache check at startup
-  concurrent_requests: 64
   max_num_batched_tokens: 32768  # as kernel.yaml: the same video processor as Qwen3.8-27B
   extra_args: [--enable-expert-parallel, --moe-backend, triton, --enable-ep-weight-filter, --enable-prefix-caching,
                --kv-cache-dtype, fp8, --attention-config.indexer_kv_dtype, fp8]

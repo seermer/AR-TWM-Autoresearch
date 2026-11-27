@@ -23,12 +23,14 @@ FAKE = Path(__file__).parent / "fixtures" / "fake_vllm.py"
 REAL = KernelConfig.load()
 
 
-def test_a_clip_is_decoded_at_24_frames_a_second(tmp_path):
+def test_a_clip_is_read_at_every_third_frame_of_the_24_fps_grid_from_the_first(tmp_path):
     make_mp4(tmp_path / "a.mp4", seconds=2.5, fps=24, width=320, height=180)
     make_mp4(tmp_path / "b.mp4", seconds=1.0, fps=30, width=320, height=180)
-    frames = locate_vllm.decode(str(tmp_path / "a.mp4"), 320, 180, 160, 24)
-    assert len(frames) == 60 and frames[0].size == (160, 90)
-    assert len(locate_vllm.decode(str(tmp_path / "b.mp4"), 320, 180, 160, 24)) == 24
+    every = locate_vllm.decode(str(tmp_path / "a.mp4"), 320, 180, 160, 24, 1)
+    frames = locate_vllm.decode(str(tmp_path / "a.mp4"), 320, 180, 160, 24, 3)
+    assert len(every) == 60 and len(frames) == 20 and frames[0].size == (160, 90)
+    assert [f.tobytes() for f in frames] == [f.tobytes() for f in every[::3]]
+    assert len(locate_vllm.decode(str(tmp_path / "b.mp4"), 320, 180, 160, 24, 3)) == 8
 
 
 def test_ask_parses_the_strict_answer_and_refuses_any_other_shape():
@@ -58,16 +60,20 @@ def test_the_span_is_the_run_of_frames_that_fits_best(there, span):
     assert le.best_span([bool(x) for x in there]) == span
 
 
-def test_a_span_starts_six_frames_before_its_first_frame_and_ends_after_its_last():
+def test_a_span_starts_two_read_frames_before_its_first_and_ends_after_its_last():
     def a(now, done=False):
         return {"happening_now": now, "already_happened": done}
     late = [a(False)] * 10 + [a(True)] * 5 + [a(False, True)] * 5 + [a(False)] + [a(True)]
     early = [a(False)] * 2 + [a(True)] * 4
-    got = le.spans(["A dog walks in.", "A cat sits.", "Rain begins to fall."], [late, early, [a(False)] * 6])
-    assert got == [{"event": "A dog walks in.", "start_s": round(4 / 24, 4), "end_s": round(22 / 24, 4),
-                    "disagreeing_s": round(1 / 24, 4)},
-                   {"event": "A cat sits.", "start_s": 0.0, "end_s": 0.25, "disagreeing_s": 0.0},
+    got = le.spans(["A dog walks in.", "A cat sits.", "Rain begins to fall."], [late, early, [a(False)] * 6], 10.0)
+    assert got == [{"event": "A dog walks in.", "start_s": 1.0, "end_s": 2.75, "disagreeing_s": 0.125},
+                   {"event": "A cat sits.", "start_s": 0.0, "end_s": 0.75, "disagreeing_s": 0.0},
                    {"event": "Rain begins to fall.", "start_s": None, "end_s": None, "disagreeing_s": 0}]
+
+
+def test_a_span_ends_no_later_than_the_clip():
+    held = [{"happening_now": True, "already_happened": False}] * 41    # frames 0, 3, ..., 120 of 121
+    assert le.spans(["Rain."], [held], 121 / 24)[0]["end_s"] == round(121 / 24, 4)
 
 
 def fake_cfg(captioner=None, **over) -> KernelConfig:
@@ -110,13 +116,50 @@ def test_a_job_asks_about_every_event_in_every_frame_and_returns_spans_only(env)
             {"event": "NEVER a cat.", "start_s": None, "end_s": None, "disagreeing_s": 0}]},
         "/workspace/b.mp4": {"events": [{"event": "Rain.", "start_s": 0.0, "end_s": 1.0, "disagreeing_s": 0.0}]}}
     asked = {m["index"]: m for m in messages(run, out["id"]) if m["type"] == "item"}
-    assert [[len(e) for e in asked[i]["info"]["answers"]] for i in (0, 1)] == [[60, 60], [24]]  # every event, every frame
+    assert [[len(e) for e in asked[i]["info"]["answers"]] for i in (0, 1)] == [[20, 20], [8]]  # every event, read frame
     assert all(asked[i]["ok"] for i in (0, 1))
     assert all(r == "looked at one frame" for m in asked.values() for e in m["info"]["reasonings"] for r in e)
     assert out["progress"] == {"done": 2, "total": 2}
     argv = json.loads((job_folder(run, out["id"]) / "fake_vllm.argv.json").read_text())
     assert json.loads(argv[argv.index("--limit-mm-per-prompt") + 1]) == {"image": 1, "video": 0}
     assert not (job_folder(run, out["id"]) / "media").exists()
+
+
+def test_a_question_asked_before_in_the_run_is_answered_from_the_cache(env):
+    q, caller, run = env
+    first = q.wait(caller, le.submit(q, caller, [{"video": "a.mp4", "events": ["A dog walks in."]}])["job_id"], 120)
+    again = [{"video": "a.mp4", "events": ["A dog walks in."]}]
+    second = q.wait(caller, le.submit(q, caller, again)["job_id"], 120)
+    assert job_result(second)["clips"] == job_result(first)["clips"]
+    assert not messages(run, second["id"])                               # no server, no question
+    mixed = [{"video": "a.mp4", "events": ["NEVER a cat.", "A dog walks in."]}]
+    third = q.wait(caller, le.submit(q, caller, mixed)["job_id"], 120)
+    [item] = [m for m in messages(run, third["id"]) if m["type"] == "item"]
+    assert len(item["info"]["answers"]) == 1                             # only the new event is asked
+    assert [e["event"] for e in job_result(third)["clips"]["/workspace/a.mp4"]["events"]] == [
+        "NEVER a cat.", "A dog walks in."]
+    assert job_result(third)["clips"]["/workspace/a.mp4"]["events"][1] == \
+        job_result(first)["clips"]["/workspace/a.mp4"]["events"][0]
+    (caller.workspace_host / "c.mp4").write_bytes((caller.workspace_host / "b.mp4").read_bytes())
+    copy = q.wait(caller, le.submit(q, caller, [{"video": "c.mp4", "events": ["Rain."]}])["job_id"], 120)
+    assert [m for m in messages(run, copy["id"]) if m["type"] == "item"]   # a file never asked about: asked
+    same = q.wait(caller, le.submit(q, caller, [{"video": "b.mp4", "events": ["Rain."]}])["job_id"], 120)
+    assert not messages(run, same["id"])                                  # the same bytes under another name
+
+
+def test_answers_about_a_clip_rewritten_after_staging_are_returned_but_not_kept(env, monkeypatch):
+    q, caller, run = env
+    real = le.run_bridge
+
+    def rewrite_then_run(backend, job, work, spec, items, *args, **kw):
+        for item in items:                               # the staged copy is a link: the agent's rewrite shows
+            with open(item["video"], "ab") as f:
+                f.write(b"rewritten")
+        return real(backend, job, work, spec, items, *args, **kw)
+    monkeypatch.setattr(le, "run_bridge", rewrite_then_run)
+    out = q.wait(caller, le.submit(q, caller, [{"video": "a.mp4", "events": ["A dog walks in."]}])["job_id"], 120)
+    assert "events" in job_result(out)["clips"]["/workspace/a.mp4"]
+    assert not list((run / "cache" / "locate_events").glob("*.json"))
 
 
 def test_staging_failure_keeps_original_indices_and_result_order(env):
@@ -142,7 +185,7 @@ def test_an_answer_off_the_asked_shape_is_that_clips_error_and_kept(env):
     clips = job_result(out)["clips"]
     assert clips["/workspace/a.mp4"]["error"].startswith("ValidationError") and "events" in clips["/workspace/b.mp4"]
     asked = {m["index"]: m for m in messages(run, out["id"]) if m["type"] == "item"}
-    assert not asked[0]["ok"] and asked[0]["info"]["answers"] == [[None] * 60]
+    assert not asked[0]["ok"] and asked[0]["info"]["answers"] == [[None] * 20]
     assert all(r.startswith("ValidationError") for r in asked[0]["info"]["reasonings"][0])     # each frame's error
     assert asked[1]["ok"]
 
@@ -180,17 +223,19 @@ def _server_gone(folder: Path) -> bool:
     return False
 
 
-def bridge_here(tmp_path, monkeypatch, videos: list[Path]) -> list[dict]:
+def bridge_here(tmp_path, monkeypatch, videos: list[Path], mode: str = "ok") -> list[dict]:
     """bridges/locate_vllm.py run in this process (so its decode can be swapped) against the fake server; its
     messages."""
     from ar_kernel.subproc import free_port
     work, port = tmp_path / "work", free_port()
     work.mkdir()
     b = REAL.get("locate_events")
-    command = FakeServer(fake_cfg(), work, [0, 1, 2, 3], None, None).server_command(port)
+    command = FakeServer(fake_cfg(captioner={"extra_args": ["--fake-mode", mode]}), work, [0, 1, 2, 3], None,
+                         None).server_command(port)
     job = {"work": str(work), "serve": {"argv": [sys.executable, *command[1:]], "env": {"HF_HUB_OFFLINE": "1"},
                                         "port": port},
-           "system": le.SYSTEM, "fps": 24, "frame_width": 160, "concurrent_requests": 4, "request_timeout_s": 10,
+           "system": le.SYSTEM, "fps": 24, "every": 3, "frame_width": 160, "concurrent_requests": 4,
+           "request_timeout_s": 10,
            "reasoning_effort": b["reasoning_effort"],
            "items": [{"index": i, "video": str(v), "width": 320, "height": 180, "events": ["Rain."]}
                      for i, v in enumerate(videos)]}
@@ -216,6 +261,15 @@ def test_the_server_loads_while_the_frames_are_decoded(tmp_path, monkeypatch):
     monkeypatch.setattr(locate_vllm, "decode", decode)
     got = bridge_here(tmp_path, monkeypatch, [tmp_path / "a.mp4"])
     assert seen == [True] and [m["ok"] for m in got if m["type"] == "item"] == [True]
+
+
+def test_the_frames_of_one_clip_are_asked_in_parallel(tmp_path, monkeypatch):
+    make_mp4(tmp_path / "a.mp4", seconds=1.0, fps=24, width=320, height=180)     # 8 read frames, 1 s per answer
+    got = bridge_here(tmp_path, monkeypatch, [tmp_path / "a.mp4"], mode="second")
+    ready = next(m["time"] for m in got if m["type"] == "ready")
+    [item] = [m for m in got if m["type"] == "item"]
+    assert item["ok"] and len(item["info"]["answers"][0]) == 8
+    assert item["ended"] - ready < 4                  # 4 at once: about 2 s; one at a time: 8 s
 
 
 def test_a_clip_that_cannot_be_decoded_is_its_error_and_the_server_still_stops(tmp_path, monkeypatch):
