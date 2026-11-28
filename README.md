@@ -204,7 +204,7 @@ scores the first `eval.proxy_size` (50) cases of `configs/proxy_cases.txt`, and 
 mean of the metrics those cases list, all 22 here (`eval.score_weights` in `configs/kernel.yaml`).
 
 To score another benchmark, add `--config <file>` to `ar run`. The file holds only the `kernel.yaml`
-keys that differ, and the run keeps it, so `--resume` takes no `--config`. Two are provided, one per
+keys that differ, and the run keeps it, so `--resume` takes no `--config`. Three are provided, one per
 skill benchmark (built by `../SkillWBench`, kept in `../WBench/data_<benchmark>`; `download_weights.py` with the
 same `--config` fetches it from the HF dataset in `eval.data_repo`):
 
@@ -212,6 +212,7 @@ same `--config` fetches it from the HF dataset in `eval.data_repo`):
 |---|---|---|---|
 | `configs/rain_start.yaml` | rain starts | 60 | `event_edit_adherence`, half the score |
 | `configs/animal_appears.yaml` | a land animal appears | 60 | `event_edit_adherence`, half the score |
+| `configs/style_change.yaml` | the scene turns into another art style | 60 | `event_edit_adherence`, half the score |
 
 Each sets the benchmark folder (`eval.data`), its case list (`eval.cases`, `eval.proxy_size`), the
 skill's weight, and how the data roles are told the skill the run aims to improve (`eval.target_skill`). The

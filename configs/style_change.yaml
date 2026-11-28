@@ -1,0 +1,13 @@
+# `ar run --config configs/style_change.yaml`: score the style_change skill benchmark instead of the default cases.
+# Only the keys that differ from kernel.yaml.
+eval:
+  data: ../WBench/data_style_change
+  data_repo: seermer/SkillWBench-StyleChange     # HF dataset scripts/download_weights.py fetches `data` from
+  cases: configs/style_change_cases.txt
+  proxy_size: 60
+  score_weights:
+    event_edit_adherence: 16     # the skill: half the score, the 16 other metrics the cases list the rest
+  target_skill:
+    name: a style change
+    sentence: the whole scene turns into the art style the text names
+    description: the video starts in one art style. When a turn's text says the scene turns into another style, the whole scene, everything in it, changes into that style during that turn, while the place and its layout stay the same. This can happen in any turn, including the first and the last, and in one or several turns of a video, each time to a different style
