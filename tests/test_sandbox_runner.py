@@ -103,11 +103,10 @@ def test_earlier_phases_are_mounted_read_only_in_order(tmp_path):
     assert not any(a.startswith("/earlier") for a in bwrap_args(_mounts(tmp_path), ["true"], {}, ENV_DIR, 64)[0])
 
 
-def test_every_phase_sees_the_same_node_files_and_only_eval_and_trained_views_are_hidden(tmp_path):
+def test_every_phase_sees_the_same_node_files_and_only_eval_is_hidden(tmp_path):
     """edit_self reads what improve_recipe reads: only prompts and tools differ."""
     n1, root = tmp_path / "n1", tmp_path / "root"
-    for folder in ("eval", "attempts/improve_recipe-1/context", "attempts/improve_recipe-2/view",
-                   "attempts/improve_recipe-2/trained_view", "contract/attempt-1"):
+    for folder in ("eval", "attempts/improve_recipe-1/context", "contract/attempt-1"):
         (n1 / folder).mkdir(parents=True)
     root.mkdir()
     argv, _ = bwrap_args(_mounts(tmp_path, nodes={"n1": n1, "root": root}), ["true"], {}, ENV_DIR, 64)
@@ -116,9 +115,6 @@ def test_every_phase_sees_the_same_node_files_and_only_eval_and_trained_views_ar
     assert [a for a in argv if a.startswith("/nodes/") and a.endswith("/eval")] == ["/nodes/n1/eval"] * 2
     i = argv.index("/nodes/n1/eval")
     assert argv[i - 1] == "--tmpfs" and argv[i + 1:i + 3] == ["--remount-ro", "/nodes/n1/eval"]
-    trained = "/nodes/n1/attempts/improve_recipe-2/trained_view"
-    assert argv[argv.index(trained) - 1] == "--tmpfs" and argv.count(trained) == 2
-    assert not any(a.endswith("/view") or "improve_recipe-1" in a for a in argv if a.startswith("/nodes/"))
     assert not any(a.startswith("/store") for a in argv)
 
 

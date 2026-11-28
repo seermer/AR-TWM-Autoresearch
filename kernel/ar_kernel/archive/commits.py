@@ -14,8 +14,12 @@ BUILTIN_NAMES = {"sekai_real_hq", "spatialvid_hq", "sekai_game_walking", "sekai_
 NAME_RE = re.compile(r"^[a-z][a-z0-9_]{0,39}$")
 # Written into every view materialize() builds; the only directories it will replace.
 VIEW_MARKER = ".ar_view"
-# The view training reads, beside the view of the commit as stored; agents never see it (its clips may be padded).
-TRAINED_VIEW = "trained_view"
+
+def trained_view(run_dir: Path, out_dir: Path) -> Path:
+    """Where the view training reads is built, for the view of the commit as stored at `out_dir`/view: under the
+    run's cache, which no agent sees, since its clips may be padded."""
+    return Path(run_dir) / "cache" / "train_data" / Path(out_dir).relative_to(run_dir)
+
 
 class CommitError(ValueError):
     """The proposed data commit is invalid."""

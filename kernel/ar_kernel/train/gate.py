@@ -5,7 +5,7 @@ from pathlib import Path
 import yaml
 
 from ..archive.clips import hidden
-from ..archive.commits import TRAINED_VIEW
+from ..archive.commits import trained_view
 from ..config import KernelConfig, run_config_path
 from ..subproc import output_tail, run_in_env
 from .recipe import TUNABLE_KEYS, steps_per_epoch, validate_recipe_values, write_resolved_config
@@ -27,7 +27,7 @@ def resolve_config(cfg: KernelConfig, commits, run_dir: Path, recipe: dict, data
                    out_dir: Path) -> Path:
     """The training config of `recipe` over the run's base recipe, on the data commit's view in `out_dir`."""
     commits.materialize(data_commit, Path(out_dir) / "view")                        # the commit, as agents read it
-    roots = commits.materialize(data_commit, Path(out_dir) / TRAINED_VIEW, trained=True)
+    roots = commits.materialize(data_commit, trained_view(run_dir, out_dir), trained=True)
     return write_resolved_config(run_config_path(cfg, run_dir, "base_recipe.yaml"), recipe, roots,
                                  commits.manifest(data_commit), node_id, Path(out_dir), Path(run_dir))
 

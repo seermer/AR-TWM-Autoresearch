@@ -239,3 +239,16 @@ def test_a_finished_nodes_training_config_and_logs_are_scrubbed_in_place(tmp_pat
                                  "[Train] step=1 loss=0.5\n")
     assert (attempt / "train" / "untouched.bin").read_bytes().startswith(b"\xff")
     assert not list(attempt.rglob("*.tmp"))
+
+
+def test_a_finished_nodes_training_config_names_the_view_of_the_commit_as_stored(tmp_path):
+    """Training reads a view under the run's cache; agents are shown the attempt's own view/ instead."""
+    from ar_kernel.archive.commits import trained_view
+    from ar_kernel.isolation import host_roots, scrub_train_files
+    cfg = KernelConfig(raw=CFG.raw, repo_root=tmp_path / "proj" / "AR")
+    run = tmp_path / "proj" / "AR" / "runs" / "r"
+    attempt = run / "nodes" / "n1" / "attempts" / "improve_recipe-2"
+    attempt.mkdir(parents=True)
+    (attempt / "train_config.yaml").write_text(f"root: {trained_view(run, attempt)}/cam\n")
+    scrub_train_files(attempt.parents[1], [], host_roots(cfg))
+    assert (attempt / "train_config.yaml").read_text() == "root: <host>/runs/r/nodes/n1/attempts/improve_recipe-2/view/cam\n"
