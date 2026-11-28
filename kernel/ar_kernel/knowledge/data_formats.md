@@ -23,7 +23,7 @@ A candidate is a video, an annotation, a pose file, and `derived_from`.
   - `turns`: the clip, turn by turn. `start_s` is when the turn starts, in seconds of the clip. The first is 0 and each later one is larger than the one before. A turn ends where the next starts; the last ends with the clip.
   - `event`: one sentence, or left out. At most one per turn.
   - `perspective`: `first_person` or `third_person`. Required on every turn.
-  - The first turn lasts at least 2.4 s, every later turn at least 1.4 s.
+  - Every turn lasts at least 1.4 s.
   - Knowledge file `training_text` says what text the model is trained with.
 - Poses: an npz with cam_c2w [N,4,4] with N = the mp4's frame count, camera-to-world, OpenCV convention, finite, bottom row [0,0,0,1], orthonormal rotation with det +1. Optional intrinsics [3,3] or [N,3,3] in pixels. annotate_camera writes this file. Every clip needs one.
 - `derived_from`: `{"kind": ..., "name": ...}`, what the clip was made from, for a person to read. `kind` is `model`, `dataset`, or `synthetic_method`; `name` is the model, the dataset, or the method. A rollout tool's result carries it filled in; change it when you made something else of the clip.
@@ -41,7 +41,6 @@ A candidate is a video, an annotation, a pose file, and `derived_from`.
 - Re-encoding applies any display rotation. Encode to 8-bit 4:2:0 so that 10-bit or 4:4:4 sources stay decodable.
 - Keep the source frame rate if it is at least 24 fps. Never raise it by duplicating frames.
 - Trimming changes the frame count, so slice the pose array to the same frames, and move the turns' starts.
-- Padding the start with copies of the first frame adds frames: repeat the first pose (and per-frame intrinsics) as many times, and move the turns' starts by the same time.
 
 ## Camera poses
 

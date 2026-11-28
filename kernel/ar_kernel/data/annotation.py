@@ -6,7 +6,7 @@ import math
 
 FPS = 24
 FIRST_TURN_FRAMES, LATER_TURN_FRAMES = 57, 32      # what one turn needs to be trained on
-FIRST_TURN_S, LATER_TURN_S = 2.4, 1.4              # the same, as agents are told
+FIRST_TURN_S, LATER_TURN_S = 2.4, 1.4              # the same in seconds, for messages
 PERSPECTIVES = ("first_person", "third_person")
 # The navigation actions of a rollout turn: the evaluation's sixteen, and `stop`.
 ACTIONS = ("W", "S", "A", "D", "left", "right", "up", "down", "W+A", "W+D", "S+A", "S+D",
@@ -90,8 +90,25 @@ def short_turns(annotation: dict, frames: int) -> list[str]:
         if hi - lo < (FIRST_TURN_FRAMES if n == 1 else LATER_TURN_FRAMES):
             out.append(f"turn {n} lasts {max(hi - lo, 0) / FPS:.2f} s; " + (
                 f"the first turn must last at least {FIRST_TURN_S} s" if n == 1 else
-                f"a turn after the first must last at least {LATER_TURN_S} s"))
+                f"every turn must last at least {LATER_TURN_S} s"))
     return out
+
+
+def shifted(annotation: dict, seconds: float) -> dict:
+    """The annotation with every turn after the first starting `seconds` later."""
+    first, *later = annotation["turns"]
+    return {**annotation, "turns": [first, *({**t, "start_s": round(t["start_s"] + seconds, 6)} for t in later)]}
+
+
+def start_pad(annotation: dict, fps: float) -> int:
+    """How many copies of the first frame, at the clip's `fps`, its start needs for the first turn to be trained
+    on; 0 when the clip has one turn or its first turn is long enough."""
+    if len(annotation["turns"]) < 2:
+        return 0
+    pad = 0
+    while round(shifted(annotation, pad / fps)["turns"][1]["start_s"] * FPS) < FIRST_TURN_FRAMES:
+        pad += 1
+    return pad
 
 
 def caption_file(annotation: dict, duration_s: float) -> dict:

@@ -1,5 +1,5 @@
 from __future__ import annotations
-import dataclasses, hashlib, json, os, stat, subprocess, uuid
+import dataclasses, hashlib, io, json, os, stat, subprocess, uuid
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -32,6 +32,23 @@ def picture_steps(video: Path) -> np.ndarray:
                       check=True, text=False).stdout
     grey = np.frombuffer(raw, dtype=np.uint8).reshape(-1, 90, 160).astype(np.float32)
     return np.abs(np.diff(grey, axis=0)).mean(axis=(1, 2))
+
+
+def pad_start(video: Path, pose: Path, frames: int, out: Path) -> tuple[Path, Path]:
+    """The clip and its poses with `frames` copies of the first frame and pose before them (per-frame intrinsics
+    too), written under `out`."""
+    padded_video, padded_pose = out / "video.padded.mp4", out / "pose.padded.npz"
+    subproc.run(["ffmpeg", "-y", "-loglevel", "error", "-i", str(video), "-vf", f"tpad=start={frames}:start_mode=clone",
+                 "-c:v", "libx264", "-crf", "18", "-pix_fmt", "yuv420p", "-an", str(padded_video)], check=True)
+    with np.load(pose) as arrays:
+        data = {key: arrays[key] for key in arrays.files}
+    for key in ("cam_c2w", "intrinsics"):
+        if key in data and (key == "cam_c2w" or data[key].ndim == 3):
+            data[key] = np.concatenate([np.repeat(data[key][:1], frames, axis=0), data[key]])
+    buffer = io.BytesIO()
+    np.savez(buffer, **data)
+    fs.write_bytes(padded_pose, buffer.getvalue())
+    return padded_video, padded_pose
 
 
 def find_cut(cam_c2w: np.ndarray, video: Path) -> str | None:
@@ -75,6 +92,7 @@ class IngestResult:
     warnings: list[str] = field(default_factory=list)
     reasons: list[str] = field(default_factory=list)
     checker_failed: bool = False    # rejected because the clip checker itself failed
+    note: str | None = None         # what ingest did to the clip that needs no action
 
 class Ingestor:
     def __init__(self, cfg: KernelConfig, run_dir: Path, conn, leakage: LeakageChecker | None = None) -> None:
@@ -215,14 +233,33 @@ class Ingestor:
                         f"at or after the end of the video ({duration:.2f} s)"]
         if not self._passes("annotation", {"duration_s": duration}, [f"annotation: {p}" for p in problems]):
             return self._reject(node_id, attempt, [f"annotation: {p}" for p in problems])
+        pad = ann.start_pad(annotation, info.fps) if info.fps else 0     # no frame rate: the checker rejects it
+        telemetry.decision("ingest.pad", {"second_turn_s": annotation["turns"][1]["start_s"] if pad else None,
+                                          "fps": info.fps, "frames": pad}, ["as sent", "pad the start"],
+                           "pad the start" if pad else "as sent",
+                           f"the first turn needs {pad} more frames" if pad else "the first turn is long enough")
+        note, padded_s = None, pad / info.fps if pad else 0.0
+        if pad:
+            video, pose = pad_start(video, pose, pad, video.parent)
+            held["padded_video"], held["padded_pose"] = video, pose
+            annotation = ann.shifted(annotation, padded_s)
+            held["padded_annotation"] = video.with_name("annotation.padded.json")
+            fs.write_text(held["padded_annotation"], json.dumps(annotation, indent=1))
+            frames = info.frames
+            info = probe_video(video)
+            if info.frames != frames + pad:
+                raise ValueError(f"padding the start gave {info.frames} frames, not {frames + pad}")
+            duration = info.frames / info.fps
+            note = (f"Its start was padded with {padded_s:.2f} s of copies of its first frame to meet training "
+                    f"requirements, so every later turn starts {padded_s:.2f} s later; nothing needs to be done.")
         caption_json = ann.caption_file(annotation, duration)
         held["caption"] = held["video"].with_name("caption.json")
         fs.write_text(held["caption"], json.dumps(caption_json, indent=1))
 
         probe_root = self.run_dir / "tmp" / f"probe_{uuid.uuid4().hex}"     # parallel ingests never share it
-        for sub, key, name in (("videos", "video", "c.mp4"), ("captions", "caption", "c.json"), ("poses", "pose", "c.npz")):
+        for sub, path, name in (("videos", video, "c.mp4"), ("captions", held["caption"], "c.json"), ("poses", pose, "c.npz")):
             fs.mkdir(probe_root / sub)
-            fs.copy(held[key], probe_root / sub / name)
+            fs.copy(path, probe_root / sub / name)
         try:
             report = check_clip(self.cfg, probe_root, self.base_recipe)
         finally:
@@ -263,13 +300,16 @@ class Ingestor:
                                 [f"{cut}; a training clip must be one continuous shot"])
         return {"metadata": {"frames": info.frames, "fps": info.fps, "width": info.width,
                              "height": info.height, "duration": info.duration,
-                             "turns": len(annotation["turns"]), "has_intrinsics": has_intrinsics},
-                "warnings": sorted({named(w) for w in report["warnings"]})}
+                             "turns": len(annotation["turns"]), "has_intrinsics": has_intrinsics,
+                             **({"padded_s": round(padded_s, 4)} if pad else {})},
+                "warnings": sorted({named(w) for w in report["warnings"]}), "note": note}
 
     def _store(self, candidate: Candidate, held: dict[str, Path], facts: dict, node_id: str,
                attempt: int) -> IngestResult:
-        digests = {key: self.blobs.put(held[key], key) for key in ("video", "caption", "annotation", "pose")}
-        _keep(candidate, {key: self.blobs.path(digests[key], key) for key in digests})     # a link to each blob
+        digests = {key: self.blobs.put(held.get(f"padded_{key}", held[key]), key)
+                   for key in ("video", "caption", "annotation", "pose")}
+        _keep(candidate, {key: held[key] if f"padded_{key}" in held else self.blobs.path(digests[key], key)
+                          for key in digests})     # a link to each blob, or the file as sent when ingest padded it
         clip_id = hashlib.sha256(json.dumps(
             {key: digests[key] for key in ("video", "caption", "pose")}, sort_keys=True).encode()).hexdigest()
         self.clips.add({
@@ -278,7 +318,7 @@ class Ingestor:
             "ingested_by": node_id, "attempt": attempt,
         })
         self._row(node_id, attempt, clip_id)
-        return IngestResult(accepted=True, clip_id=clip_id, warnings=facts["warnings"])
+        return IngestResult(accepted=True, clip_id=clip_id, warnings=facts["warnings"], note=facts["note"])
 
 
 def _keep(candidate: Candidate, files: dict[str, Path]) -> None:

@@ -11,5 +11,5 @@ description: Use when a clip's events need times: what locate_events takes and g
 - Both are null when the event was not found. Leave such an event out of the annotation, or look at the clip yourself.
 - `disagreeing_s` counts the seconds of the clip that contradict the span. A count that is large for the clip's length means the model was unsure: look at the clip before you rely on the span.
 - The tool returns spans only; you write the annotation. A turn runs until the next turn starts, and the last runs to the end of the clip.
-- The first turn lasts at least 2.4 s and every later turn at least 1.4 s. Where to start each turn so its text holds: knowledge file `training_text`.
+- Every turn lasts at least 1.4 s. Where to start each turn so its text holds: knowledge file `training_text`.
 - A turn has at most one event. When two spans overlap, decide which turn each event belongs to.

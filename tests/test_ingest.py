@@ -1,8 +1,10 @@
+import numpy as np
 import pytest
 from ar_kernel.archive.db import open_db
 from ar_kernel.config import KernelConfig
 from ar_kernel.data.annotation import THIRD_PERSON_VIEW, caption_file
 from ar_kernel.data.ingest import Candidate, Ingestor
+from ar_kernel.data.probe import probe_video
 from conftest import DERIVED, NAMED, make_mp4, staged_clip, write_poses
 
 CFG = KernelConfig.load()
@@ -322,15 +324,61 @@ def test_a_malformed_annotation_is_rejected(tmp_path, annotation, message):
 
 
 @pytest.mark.parametrize("starts,reasons", [
-    ([0.0, 2.3], ["turn 1 lasts 2.29 s; the first turn must last at least 2.4 s"]),
-    ([0.0, 2.5, 3.8], ["turn 2 lasts 1.29 s; a turn after the first must last at least 1.4 s"]),
-    ([0.0, 2.5, 7.0], ["turn 3 lasts 1.00 s; a turn after the first must last at least 1.4 s"]),
+    ([0.0, 2.5, 3.8], ["turn 2 lasts 1.29 s; every turn must last at least 1.4 s"]),
+    ([0.0, 2.5, 7.0], ["turn 3 lasts 1.00 s; every turn must last at least 1.4 s"]),
+    ([0.0, 1.0, 2.3], ["turn 2 lasts 1.29 s; every turn must last at least 1.4 s"]),   # padding moves both
 ])
 def test_a_turn_too_short_to_train_is_rejected_in_seconds(tmp_path, starts, reasons):
     ing = _ingestor(tmp_path)
     cand = _candidate(tmp_path, seconds=8.0, fps=24, turns=[{"start_s": s, "perspective": FP} for s in starts])
     [result] = ing.ingest([cand], node_id="n1", attempt=1)
     assert not result.accepted and result.reasons == reasons
+
+
+def _stored(ing, clip):
+    with np.load(ing.blobs.path(clip["pose_digest"], "pose")) as arrays:
+        poses = {key: arrays[key] for key in arrays.files}
+    return (probe_video(ing.blobs.path(clip["video_digest"], "video")), poses,
+            json.loads(ing.blobs.path(clip["annotation_digest"], "annotation").read_text()),
+            json.loads(ing.blobs.path(clip["caption_digest"], "caption").read_text()))
+
+
+@pytest.mark.parametrize("fps,second,pad", [(24, 1.0, 33), (30, 1.0, 41), (24, 2.3, 2)])
+def test_a_first_turn_too_short_to_train_is_padded_with_copies_of_its_first_frame(tmp_path, fps, second, pad):
+    ing = _ingestor(tmp_path)
+    cand = _candidate(tmp_path, seconds=6.0, fps=fps, turns=[
+        {"start_s": 0.0, "perspective": FP}, {"start_s": second, "event": "A fox runs in.", "perspective": FP},
+        {"start_s": 4.0, "perspective": FP}])
+    k = np.array([[960, 0, 480], [0, 544, 272], [0, 0, 1]], dtype=np.float32)
+    c2w = np.tile(np.eye(4, dtype=np.float32), (6 * fps, 1, 1))
+    c2w[:, 2, 3] = np.linspace(0.0, 1.0, 6 * fps, dtype=np.float32)
+    np.savez(cand.pose, cam_c2w=c2w, intrinsics=np.tile(k, (6 * fps, 1, 1)))
+    sent = {key: getattr(cand, key).read_bytes() for key in ("video", "annotation", "pose")}
+    [result] = ing.ingest([cand], node_id="n1", attempt=1)
+    assert result.accepted, result.reasons
+    shift = pad / fps
+    assert result.note == (f"Its start was padded with {shift:.2f} s of copies of its first frame to meet training "
+                           f"requirements, so every later turn starts {shift:.2f} s later; nothing needs to be done.")
+    clip = ing.clips.get(result.clip_id)
+    assert clip["metadata"]["padded_s"] == round(shift, 4) and clip["metadata"]["frames"] == 6 * fps + pad
+    info, poses, annotation, caption = _stored(ing, clip)
+    assert info.frames == 6 * fps + pad
+    assert np.array_equal(poses["cam_c2w"][:pad + 1], np.repeat(c2w[:1], pad + 1, axis=0))
+    assert np.array_equal(poses["cam_c2w"][pad:], c2w) and poses["intrinsics"].shape == (6 * fps + pad, 3, 3)
+    assert [t["start_s"] for t in annotation["turns"]] == [0.0, round(second + shift, 6), round(4.0 + shift, 6)]
+    assert round(annotation["turns"][1]["start_s"] * 24) == 57 and caption["segments"][0]["time_range_s"][1] == \
+        annotation["turns"][1]["start_s"]
+    assert {key: getattr(cand, key).read_bytes() for key in sent} == sent      # staging is never written
+
+
+def test_a_first_turn_event_and_a_long_enough_first_turn_are_not_padded(tmp_path):
+    ing = _ingestor(tmp_path)
+    cand = _candidate(tmp_path, seconds=6.0, fps=24, turns=[
+        {"start_s": 0.0, "event": "A fox runs in.", "perspective": FP}, {"start_s": 57 / 24, "perspective": FP}])
+    [result] = ing.ingest([cand], node_id="n1", attempt=1)
+    assert result.accepted and result.note is None, result.reasons
+    clip = ing.clips.get(result.clip_id)
+    assert "padded_s" not in clip["metadata"] and clip["metadata"]["frames"] == 144
 
 
 def test_turns_of_exactly_the_shortest_lengths_are_accepted(tmp_path):
@@ -503,7 +551,8 @@ def test_each_candidate_is_a_span_of_check_decisions_and_its_files_are_kept(tmp_
     candidates = [r for r in records if r["kind"] == "start" and r["name"] == "ingest.candidate"]
     assert [c["parent"] for c in candidates] == [sp.id, sp.id]
     checks = {c["span"]: [(d["chosen"], telemetry_payload(tmp_path, d["inputs"])["check"])
-                          for d in records if d["kind"] == "decision" and d["span"] == c["span"]] for c in candidates}
+                          for d in records if d["kind"] == "decision" and d["span"] == c["span"]
+                          and d["name"] == "ingest.check"] for c in candidates}
     assert ("reject", "size") in [v for vs in checks.values() for v in vs]
     assert all(chosen == "pass" for vs in checks.values() if ("reject", "size") not in vs for chosen, _ in vs)
     kept = [r for r in records if r["kind"] == "start" and r["name"] == "file.kept"]
