@@ -138,6 +138,10 @@ def plan_text(length: str, description: str, **kwargs):
     return Field(max_length=PLAN_FIELD_CHARS, description=f"{description} ({length})", **kwargs)
 
 
+REVIEW_NOTE = ("This review is for your reference: a departure from the plan is not wrong in itself, so judge "
+               "whether it would help or harm training.")
+
+
 class Review(BaseModel):
     """Submit your review of the build."""
     verdict: Literal["carries_out_plan", "falls_short"]
@@ -215,8 +219,8 @@ def handed_back(handbacks: list):
     return check
 
 
-def review(reviewer, find, describe):
-    """Run a new reviewer on the handback `find` returns for the request."""
+def review(reviewer, find, describe, note: str | None = None):
+    """Run a new reviewer on the handback `find` returns for the request; `note` is added to what it returns."""
     async def run(request: ReviewRequest) -> dict:
         handback = find(request)
         focus = f"\n\n<focus>\n{request.focus}\n</focus>" if request.focus else ""
@@ -225,7 +229,7 @@ def review(reviewer, find, describe):
         try:
             found = await role.run(briefing)
             await role.handoff()
-            return found
+            return {**found, "note": note} if note else found
         finally:
             role.close()
     return run
@@ -370,7 +374,7 @@ def recipe_roles(ctx: RecipeContext | None, session, ktools: list) -> tuple:
                       compact_on_delegation=True)
     planner = Role("recipe_planner", lambda s: recipe_planner_context(ctx, s),
                    [agent_tool("data_engineer", DataPlan, build(engineer, handbacks), caller=caller),
-                    agent_tool("recipe_reviewer", RecipeReviewRequest, review(reviewer, find, describe),
+                    agent_tool("recipe_reviewer", RecipeReviewRequest, review(reviewer, find, describe, REVIEW_NOTE),
                                caller=caller, check=find),
                     agent_tool("researcher", Question, research(researcher), caller=caller), *ktools],
                    "submit_result", RecipeSubmit, recipe_result_check(ctx, handbacks))

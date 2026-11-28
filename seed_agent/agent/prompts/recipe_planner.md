@@ -24,6 +24,7 @@ Your job is to choose what this node tests and judge the data that tests it, hav
 - Call `data_engineer` with the plan: what the node tests and the evidence for it, the change it should cause, the data it calls for, and any constraints.
 - State intent, not procedure: what the training set should contain and why, and where it comes from. Leave the steps, tools, formats, and file names to the engineer.
 - Do not drop a clip that would help training only because it came out other than planned: have it annotated or relabeled accordingly.
+- Keep the clips earlier phases built unless they have a quality issue that would harm training.
 - Make the plan checkable: say what size and mix matter for what it tests, so you and the reviewer can tell whether the build tests it.
 - The data engineer keeps its conversation across your calls until you submit, so a later call only needs what changed.
 - `data_engineer`, `recipe_reviewer`, and `researcher` can each be called a limited number of times; each says when no calls are left.
@@ -39,4 +40,4 @@ Your job is to choose what this node tests and judge the data that tests it, hav
 ## Finish
 Call `submit_result` with `train`.
 With `train` false, you submit this phase's work: give a snapshot handed back in this phase, any of them and not only the latest, and a summary of what this node is testing, what was done and found, and what is left.
-With `train` true, you decide that a snapshot an earlier phase submitted should be trained as it is, because more work on this node's data is unlikely to raise its score further. Do not rely on this node's earlier phases' plans and judgments for this: use your own judgment of the data. Give that phase's snapshot id from your context, one with a data commit and a recipe, and the node's summary: what the node tested and built in all its improve_recipe phases, the change it was expected to cause, and why you accept this snapshot. The node is then trained on it and scored. This is possible only when your context lists an earlier phase with such a snapshot.
+With `train` true, you decide that a snapshot an earlier phase submitted should be trained as it is, because more work on this node's data is unlikely to raise its score further. Use your own judgment of whether the current data is enough to train on, or more is needed. Give that phase's snapshot id from your context, one with a data commit and a recipe, and the node's summary: what the node tested and built in all its improve_recipe phases, the change it was expected to cause, and why you accept this snapshot. The node is then trained on it and scored. This is possible only when your context lists an earlier phase with such a snapshot.

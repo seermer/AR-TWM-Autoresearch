@@ -1150,8 +1150,10 @@ def test_improve_recipe_full_flow(kernel, tmp_path):
     assert _users(roles["researcher"])[0].endswith("</context>\n\nDo the pool's clips cover walking?")
     returned = [json.loads(m["content"]) for m in roles["recipe_planner"][-1]["messages"]
                 if m.get("role") == "tool" and m["content"].startswith("{\n")]
-    assert [sorted(r) for r in returned] == [["report", "snapshot_id"], ["findings", "verdict"],
+    assert [sorted(r) for r in returned] == [["report", "snapshot_id"], ["findings", "note", "verdict"],
                                              ["evidence", "findings", "open"], ["report", "snapshot_id"]]
+    from agent.orchestration import REVIEW_NOTE
+    assert returned[1]["note"] == REVIEW_NOTE                           # with the recipe reviewer's verdict
     assert {p.name.split("-")[0] for p in (tmp_path / "ws" / "tool_output").iterdir()} == {
         "recipe_planner", "data_engineer", "recipe_reviewer", "researcher"}
     assert sorted(p.name for p in (tmp_path / "ws" / "scratch").iterdir()) == ["data_engineer-1", "researcher-2"]   # kept
