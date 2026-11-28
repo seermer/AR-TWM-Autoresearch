@@ -351,10 +351,17 @@ def test_a_non_object_reasoning_field_is_replaced_not_a_crash(tmp_path):
     assert r.status_code == 200 and seen[0]["reasoning"] == {"effort": "low"}
 
 def test_upstream_from_env():
+    import asyncio
+    seen = []
+    def record(request):
+        seen.append((str(request.url), request.headers["authorization"]))
+        return httpx.Response(200, json={})
     up = Upstream.from_env({"OPENAI_BASE_URL": "https://llm.example", "OPENAI_API_KEY": "sk-x",
-                            "OPENAI_EFFORT": "low", "OPENAI_MAX_OUTPUT": "32000"}, timeout_s=5, wait_s=1)
-    assert (up._base, up._headers, up.effort, up.max_tokens) == ("https://llm.example",
-                                                                 {"Authorization": "Bearer sk-x"}, "low", 32000)
+                            "OPENAI_EFFORT": "low", "OPENAI_MAX_OUTPUT": "32000"}, timeout_s=5, wait_s=1,
+                           transport=httpx.MockTransport(record))
+    assert (up._base, up.effort, up.max_tokens) == ("https://llm.example", "low", 32000)
+    asyncio.run(up.post("/chat/completions", {}))
+    assert seen == [("https://llm.example/chat/completions", "Bearer sk-x")]
     up = Upstream.from_env({"OPENAI_EFFORT": "", "OPENAI_MAX_OUTPUT": ""}, timeout_s=5, wait_s=1)
     assert (up._base, up.effort, up.max_tokens) == ("https://api.openai.com/v1", None, None)
 
@@ -584,3 +591,24 @@ def test_the_forwarded_request_is_rebuilt_from_the_raw_one_and_each_steps_change
     steps = {c.start["name"]: records.payload(c.end["output"]) for c in span.children if hasattr(c, "start")
              and c.start["name"] in ("llm.enforce", "llm.censor")}
     assert len(json.dumps(steps)) < len(json.dumps(body)) + 200            # changes, never a second whole body
+
+
+def test_a_connection_error_is_retried_and_one_client_serves_every_request():
+    import asyncio
+    tries = []
+    def flaky(request):
+        tries.append(request)
+        if len(tries) == 1:
+            raise httpx.ConnectError("Connection reset by peer", request=request)
+        return httpx.Response(200, json={"id": "r"})
+    async def no_sleep(_s):
+        pass
+    up = Upstream("https://api.example/v1", "k", timeout_s=5, wait_s=5, transport=httpx.MockTransport(flaky),
+                  sleep=no_sleep)
+    async def two():
+        first = await up.post("/responses", {"model": "m"})
+        client = up._client
+        second = await up.post("/responses", {"model": "m"})
+        return first, second, client is up._client
+    first, second, same = asyncio.run(two())
+    assert (first.status, first.attempts, second.status, second.attempts, same) == (200, 2, 200, 1, True)

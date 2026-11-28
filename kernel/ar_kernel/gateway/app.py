@@ -9,6 +9,7 @@ from collections.abc import Callable, Mapping
 from typing import NamedTuple
 
 import httpx
+import openai
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
@@ -106,9 +107,10 @@ class Reply(NamedTuple):
 
 
 class Upstream:
-    """Forwards a request. A timeout, rate limit, server or connection error is retried with backoff for up
-    to `wait_s`. Any other 4xx is the agent's when a tiny probe request with the same model succeeds;
-    otherwise the provider (or the kernel's own settings) is failing, and it is waited out the same way."""
+    """Forwards a request through one OpenAI client, which keeps its connections open between requests. A
+    timeout, rate limit, server or connection error is retried with backoff for up to `wait_s`. Any other 4xx
+    is the agent's when a tiny probe request with the same model succeeds; otherwise the provider (or the
+    kernel's own settings) is failing, and it is waited out the same way."""
 
     def __init__(self, base_url: str | None, api_key: str, *, timeout_s: float, wait_s: float,
                  effort: str | None = None, max_tokens: int | None = None,
@@ -119,7 +121,8 @@ class Upstream:
         self._base = (base_url or DEFAULT_BASE_URL).rstrip("/")
         self.effort = effort          # reasoning effort forced on every forwarded request
         self.max_tokens = max_tokens  # output token limit forced on every forwarded request
-        self._headers = {"Authorization": f"Bearer {api_key}"}
+        self._api_key = api_key
+        self._client: openai.AsyncOpenAI | None = None      # made in the gateway's event loop, at its first request
         self._timeout = timeout_s
         self._wait_s = float(wait_s)
         self._transport = transport
@@ -150,11 +153,21 @@ class Upstream:
             body = {**body, "max_output_tokens": self.max_tokens}
         return body
 
-    async def _send(self, client: httpx.AsyncClient, path: str, body: dict) -> tuple[int, dict]:
+    def _openai(self) -> openai.AsyncOpenAI:
+        if self._client is None:
+            http = httpx.AsyncClient(transport=self._transport, timeout=self._timeout) if self._transport else None
+            self._client = openai.AsyncOpenAI(base_url=self._base, api_key=self._api_key, timeout=self._timeout,
+                                              max_retries=0, http_client=http)     # the retries are post's
+        return self._client
+
+    async def _send(self, path: str, body: dict) -> tuple[int, dict]:
         with telemetry.span("llm.try", {"url": self._base + path}) as sp:
             try:
-                r = await client.post(self._base + path, json=body, headers=self._headers)
-            except httpx.HTTPError as exc:
+                r = await self._openai().post(path, body=body, cast_to=httpx.Response)
+            except openai.APIStatusError as exc:            # the provider's reply, with its error status
+                telemetry.error(exc, "the provider's reply with its status")
+                r = exc.response
+            except openai.APIConnectionError as exc:        # no reply: a connection error or a timeout
                 telemetry.error(exc, "HTTP 599")
                 sp.status, sp.output = "error", {"status": 599}
                 return 599, {"error": f"{type(exc).__name__}: {exc}"}
@@ -174,7 +187,7 @@ class Upstream:
             sp.output = {"http_status": r.status_code, "status": status, "headers": dict(r.headers), "body": payload}
             return status, payload
 
-    async def _provider_answers(self, client: httpx.AsyncClient, path: str, model) -> bool:
+    async def _provider_answers(self, path: str, model) -> bool:
         """Whether a tiny request with the same model and the enforced fields succeeds (cached)."""
         key, now = (path, model), time.monotonic()
         with telemetry.span("llm.probe", {"model": model}) as sp:
@@ -183,34 +196,33 @@ class Upstream:
                 return self._probes[key][1]
             body = {"model": model, **({"messages": [{"role": "user", "content": PROBE_PROMPT}]}
                                        if path == "/chat/completions" else {"input": PROBE_PROMPT})}
-            status, payload = await self._send(client, path, self.enforce(path, body))
+            status, payload = await self._send(path, self.enforce(path, body))
             self._probes[key] = (now, status < 400)
             sp.output = {"answers": status < 400, "cached": False}
             return status < 400
 
     async def post(self, path: str, body: dict) -> Reply:
         started, slept, delay, attempts = time.monotonic(), 0.0, 1.0, 0
-        async with httpx.AsyncClient(transport=self._transport, timeout=self._timeout) as client:
-            while True:
-                attempts += 1
-                status, payload = await self._send(client, path, body)
-                if status < 400:
-                    chosen, why = "return", "a success"
-                elif not waited_out(status) and await self._provider_answers(client, path, body.get("model")):
-                    chosen, why = "return", "a probe with the same model succeeds: the request is the agent's"
-                elif max(slept, time.monotonic() - started) + delay > self._wait_s:
-                    chosen, why = "give up", f"the provider kept failing for the whole wait ({self._wait_s:.0f} s)"
-                else:
-                    chosen, why = "wait", ("a status the provider recovers from" if waited_out(status) else
-                                           "the probe failed too: the provider or the kernel's settings fail")
-                telemetry.decision("llm.upstream", {"status": status, "tries": attempts, "slept_s": slept},
-                                   ["return", "wait", "give up"], chosen, why)
-                if chosen != "wait":
-                    return Reply(status, payload, attempts, chosen == "give up")
-                with telemetry.span("llm.wait", {"delay_s": delay}) as sp:
-                    await self._sleep(delay)
-                    sp.output = {"slept_s": delay}
-                slept, delay = slept + delay, min(delay * 2, MAX_SLEEP_S)
+        while True:
+            attempts += 1
+            status, payload = await self._send(path, body)
+            if status < 400:
+                chosen, why = "return", "a success"
+            elif not waited_out(status) and await self._provider_answers(path, body.get("model")):
+                chosen, why = "return", "a probe with the same model succeeds: the request is the agent's"
+            elif max(slept, time.monotonic() - started) + delay > self._wait_s:
+                chosen, why = "give up", f"the provider kept failing for the whole wait ({self._wait_s:.0f} s)"
+            else:
+                chosen, why = "wait", ("a status the provider recovers from" if waited_out(status) else
+                                       "the probe failed too: the provider or the kernel's settings fail")
+            telemetry.decision("llm.upstream", {"status": status, "tries": attempts, "slept_s": slept},
+                               ["return", "wait", "give up"], chosen, why)
+            if chosen != "wait":
+                return Reply(status, payload, attempts, chosen == "give up")
+            with telemetry.span("llm.wait", {"delay_s": delay}) as sp:
+                await self._sleep(delay)
+                sp.output = {"slept_s": delay}
+            slept, delay = slept + delay, min(delay * 2, MAX_SLEEP_S)
 
 
 def changes(before: dict, after: dict) -> dict:
