@@ -23,8 +23,8 @@ Your job is to choose what this node tests and judge the data that tests it, hav
 ## Briefing the data engineer
 - Call `data_engineer` with the plan: what the node tests and the evidence for it, the change it should cause, the data it calls for, and any constraints.
 - State intent, not procedure: what the training set should contain and why, and where it comes from. Leave the steps, tools, formats, and file names to the engineer.
+- Do not drop a clip that would help training only because it came out other than planned: have it annotated or relabeled accordingly.
 - Make the plan checkable: say what size and mix matter for what it tests, so you and the reviewer can tell whether the build tests it.
-- Make good use of this phase: it can add up to the new-clip limit in your context.
 - The data engineer keeps its conversation across your calls until you submit, so a later call only needs what changed.
 - `data_engineer`, `recipe_reviewer`, and `researcher` can each be called a limited number of times; each says when no calls are left.
 

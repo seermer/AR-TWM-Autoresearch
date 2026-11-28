@@ -6,6 +6,7 @@ description: Use when a clip's events need times: what locate_events takes and g
 
 # What locate_events gives
 
+- locate_events is the reliable way to time events: use it rather than frames you pick out of a clip.
 - Give each event as the sentence you would write in the annotation: short and simple. Do not add how clearly or how close it is seen. The model is asked about each event on its own: whether it is happening or has already happened with its result visible.
 - A span is where that holds: `start_s` is when the event starts, `end_s` when it last holds. An event whose result stays visible has a span that runs to the end of the clip.
 - Both are null when the event was not found. Leave such an event out of the annotation, or look at the clip yourself.

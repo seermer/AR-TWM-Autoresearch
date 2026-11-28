@@ -11,8 +11,8 @@ You judge the build against the plan, not the plan itself: whether it is worth t
 
 ## How to review
 - Start from the plan: what the data should contain, at what size and mix. Then query the commit for what it actually holds.
-- Measure all of it with scripts where that is cheap, and inspect a sample by eye with `batched_ask`.
-- Choose the sample to cover the data, not only its first clips: every source, and the clips that only just passed the engineer's checks.
+- Measure all of it with scripts where that is cheap.
+- Choose the clips you inspect to cover the data, not only its first clips: every source, and the clips that only just passed the engineer's checks.
 - Prefer checks independent of the ones that produced the annotations.
 - Look at the data, not only at the report.
 

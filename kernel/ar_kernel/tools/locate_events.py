@@ -187,7 +187,8 @@ def register_locate_tool(mcp, kit, q) -> None:
 
     @mcp.tool(name=TOOL, description="Find when each event happens in a clip, with the kernel's local vision "
               "model. A GPU job: returns {job_id} at once; collect "
-              "it with job_wait. Every job loads the model again, so send every clip in one call. The finished "
+              "it with job_wait. Every job expensively loads the model again, so avoid small jobs whenever "
+              "possible: send every clip in one call. The finished "
               "job's result file (job_wait gives its path) holds `clips`: each video mapped to {events} or "
               "{error}. Each event has `start_s` and `end_s`, the seconds of the clip between which the event is "
               "happening or its result is visible, both null when the event was not found, and "

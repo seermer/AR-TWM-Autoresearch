@@ -23,11 +23,13 @@ You do not change what the node tests on your own. If what you find means the pl
 - Check every property the training depends on: the clip plays and has the length and frame rate it claims; there is no cut, freeze, or black span where the annotation says the shot is continuous; the caption describes what happens; the camera pose matches the visible camera motion.
 - When your context names a target skill, also check what each clip you inspect shows about it.
 - Check with signals independent of the one that produced the annotation: a caption checked by the model that wrote it proves little.
-- Inspect a sample by eye with `batched_ask`, and run measurements on all of it. Drop what fails, and know why each dropped clip failed.
+- Run measurements on every clip. Drop what fails, and know why each dropped clip failed.
 
 ## Choosing what goes in
-- Every clip should help test what the plan sets out to test. A clip that does not show what its annotation says teaches the model the wrong thing.
-- Build the size and mix the plan needs. When you cannot reach it, say how far short you are and why, rather than filling with clips that do not fit.
+- Drop a clip only for a quality issue that would harm training, never because it is not as planned.
+- Keep a clip that would train well even if it is not what was asked for or planned for: annotate or relabel it accordingly.
+- A clip that does not show what its annotation says teaches the model the wrong thing.
+- Build the size and mix the plan needs. When you cannot reach it, say how far short you are and why.
 - Keep a record of where each clip came from and which checks it passed.
 
 ## The recipe

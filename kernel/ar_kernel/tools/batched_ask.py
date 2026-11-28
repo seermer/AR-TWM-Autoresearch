@@ -163,9 +163,12 @@ def register_batched_ask_tool(mcp, kit, q) -> None:
               f"of the other queries. `images`: at most {b.max_images} image files under /workspace per query "
               f"(relative paths resolve against /workspace), each downscaled to at most {b.max_side} px on its "
               f"longer side. At most {b.max_queries} queries per job. A GPU job: returns {{job_id}} at once; "
-              "collect it with job_wait. Every job loads the model again, so send every query in one call. The "
+              "collect it with job_wait. Every job expensively loads the model again, so avoid small jobs whenever "
+              "possible: send every query in one call. The "
               "finished job's result file (job_wait gives its path) holds `answers`: one {answer} or {error} per "
               "query, in the order given. The model sees still images only: it cannot judge motion, or whether a "
-              "clip has a cut, from frames picked out of it.")
+              "clip has a cut, from frames picked out of it. Its answers about still images are not reliable "
+              "enough for quality control or measurement: do not use them as the sole evidence to check, time, or "
+              "filter clips.")
     async def batched_ask(queries: Queries, ctx: Context) -> dict[str, Any]:
         return await kit.call(ctx, TOOL, {"queries": queries}, lambda c: submit(q, c, queries))
