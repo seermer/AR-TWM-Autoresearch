@@ -1,8 +1,12 @@
+import json
+
+import numpy as np
 import pytest
 from ar_kernel.archive.commits import BadClips, CommitStore, CommitError
 from ar_kernel.archive.db import open_db
 from ar_kernel.config import KernelConfig
 from ar_kernel.data.ingest import Candidate, Ingestor
+from ar_kernel.data.probe import probe_video
 from conftest import DERIVED, NAMED, staged_clip
 
 CFG = KernelConfig.load()
@@ -63,6 +67,29 @@ def test_materialize_builds_hardlinked_standard_roots(store):
     assert (root / "captions" / f"{ids[0]}.json").exists()
     assert (root / "poses" / f"{ids[0]}.npz").exists()
     assert (root / "videos" / f"{ids[0]}.mp4").stat().st_nlink >= 2  # hardlink, not a copy
+
+def test_materialize_pads_the_start_of_a_clip_whose_first_turn_is_too_short_and_reuses_the_pad(store):
+    cs, ids, tmp_path = store
+    ing = Ingestor(CFG, tmp_path, cs.conn)
+    turns = [{"start_s": 0.0, "perspective": "first_person"},
+             {"start_s": 1.0, "event": "A fox runs in.", "perspective": "first_person"}]
+    video, annotation, pose = staged_clip(tmp_path / "staging" / "short", 4.0, turns=turns)
+    [result] = ing.ingest([Candidate(video=video, annotation=annotation, pose=pose, derived_from=DERIVED, named=NAMED)],
+                          node_id="n1", attempt=1)
+    assert result.accepted, result.reasons
+    short = result.clip_id
+    root = cs.materialize(_commit(cs, _cam([ids[0], short]), "v", node_id="n1"), tmp_path / "view")["cam"]
+    pad = 41                                    # 30 fps frames until turn 2 starts at frame 57 of 24 fps
+    assert probe_video(root / "videos" / f"{short}.mp4").frames == 120 + pad
+    with np.load(root / "poses" / f"{short}.npz") as poses:
+        assert len(poses["cam_c2w"]) == 120 + pad and np.array_equal(poses["cam_c2w"][0], poses["cam_c2w"][pad])
+    segments = json.loads((root / "captions" / f"{short}.json").read_text())["segments"]
+    assert round(segments[1]["time_range_s"][0] * 24) == 57
+    assert probe_video(cs.blobs.path(cs.clips.get(short)["video_digest"], "video")).frames == 120     # the pool's copy
+    assert (root / "videos" / f"{ids[0]}.mp4").samefile(cs.blobs.path(cs.clips.get(ids[0])["video_digest"], "video"))
+    again = cs.materialize(_commit(cs, _cam([short]), "w", node_id="n1"), tmp_path / "view2")["cam"]
+    assert (again / "videos" / f"{short}.mp4").samefile(root / "videos" / f"{short}.mp4")      # built once
+
 
 def _cam(ids):
     return {"cam": {"weight": 1.0, "clips": list(ids)}}

@@ -26,7 +26,8 @@ class Mounts:
     sockets: Path
     agent_readonly: bool = False
     # node id -> node dir of each finished node, mounted read-only at /nodes/<id>. Its eval/ is hidden:
-    # per-case outputs would let an agent fit the proxy cases.
+    # per-case outputs would let an agent fit the proxy cases. So is each attempt's training view, which holds
+    # the kernel's own padding of clips.
     nodes: dict[str, Path] = field(default_factory=dict)
     # The agent code that runs, mounted read-only at /code, when it is not the tree at /agent
     # (edit_self: the parent's code edits the tree).
@@ -139,8 +140,9 @@ def bwrap_args(mounts: Mounts, command, env, env_dir: Path, shm_gb: float,
         environment["AR_CODE_DIR"] = "/code"
     for node, path in mounts.nodes.items():
         argv += ["--ro-bind", str(path), f"/nodes/{node}"]
-        if (Path(path) / "eval").is_dir():
-            argv += ["--size", "4096", "--tmpfs", f"/nodes/{node}/eval", "--remount-ro", f"/nodes/{node}/eval"]
+        hidden = [Path(path) / "eval", *sorted(Path(path).glob("attempts/*/view"))]
+        for inside in (f"/nodes/{node}/{p.relative_to(path)}" for p in hidden if p.is_dir()):
+            argv += ["--size", "4096", "--tmpfs", inside, "--remount-ro", inside]
     for n, path in enumerate(mounts.earlier, 1):
         argv += ["--ro-bind", str(path), f"/earlier/{n}"]
     argv += ["--remount-ro", "/", "--chdir", "/workspace", "--", *command]     # the root folder bwrap made, too

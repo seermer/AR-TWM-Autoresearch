@@ -120,12 +120,10 @@ class DataTools:
         if results and all(r.checker_failed for r in results):     # a counted tool error, not the agent's
             raise RuntimeError(f"the clip checker failed on every candidate: {results[0].reasons[0]}")
         rows = [{"index": i, "video": c["video"], "accepted": r.accepted, "clip_id": r.clip_id,
-                 "warnings": r.warnings, "reasons": r.reasons, "note": r.note}
-                for i, (c, r) in enumerate(zip(candidates, results))]
+                 "warnings": r.warnings, "reasons": r.reasons} for i, (c, r) in enumerate(zip(candidates, results))]
         return {"accepted": sum(r["accepted"] for r in rows), "rejected": sum(not r["accepted"] for r in rows),
                 "rejected_for": _counted(r for row in rows if not row["accepted"] for r in row["reasons"]),
                 "warnings": _counted(w for row in rows for w in row["warnings"]),
-                "notes": _counted(row["note"] for row in rows if row["note"]),
                 "result_file": publish(caller, f"data_ingest-{uuid.uuid4().hex[:8]}", rows)}
 
     def query(self, caller, filter: dict) -> dict:
@@ -343,9 +341,9 @@ def register_data_tools(mcp, kit, tools: DataTools) -> None:
     @mcp.tool(name="data_ingest", description="Ingest staged candidates into the run's clip pool. What "
               "a clip must meet is in knowledge file data_formats. Ingest copies each staged file into the archive and "
               "leaves yours where it is. Send every candidate in one call. Returns how many were accepted "
-              "and rejected, the rejection reasons, warnings, and notes with counts, and `result_file`: a JSON array "
+              "and rejected, the rejection reasons and warnings with counts, and `result_file`: a JSON array "
               "under /workspace/staging/results/ with, per candidate, index, video, accepted, clip_id, "
-              "warnings, reasons, and note. Take the clip ids from that file with a script. Read the reasons and change "
+              "warnings, and reasons. Take the clip ids from that file with a script. Read the reasons and change "
               "the candidate; a clip the kernel excludes cannot be made acceptable.")
     async def data_ingest(candidates: Candidates, ctx: Context) -> dict:
         return await kit.call(ctx, "data_ingest", {"candidates": candidates},

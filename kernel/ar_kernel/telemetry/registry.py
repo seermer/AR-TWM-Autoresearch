@@ -84,7 +84,7 @@ DECISIONS = {
     "llm.upstream": ("gateway", "after a try: return the response, wait and try again, or give up"),
     "contract.step": ("tools", "one step of an edit's contract check: pass or fail, with the detail"),
     "ingest.check": ("tools", "one check of an ingest candidate, with its evidence: pass or reject"),
-    "ingest.pad": ("tools", "an ingest candidate taken as sent, or its start padded so its first turn can be trained on"),
+    "view.pad": (None, "a clip of a training view whose first turn is too short: its start padded with copies of its first frame"),
     "recipe.gate": ("tools", "a recipe and data commit checked before training: its findings"),
     "tool.path": ("tools", "a path an agent named: the host path it resolves to, or the refusal"),
     "job.health": ("jobs", "a finished job's items: counted ok or failed for the tool's alert"),

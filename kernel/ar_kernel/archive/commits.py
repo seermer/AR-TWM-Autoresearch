@@ -1,7 +1,10 @@
 from __future__ import annotations
-import json, math, os, re, shutil, sqlite3, time
+import json, math, os, re, shutil, sqlite3, time, uuid
 from pathlib import Path
 
+from .. import telemetry
+from ..data.annotation import start_pad
+from ..data.padding import pad_start
 from .clips import hidden
 from .db import transaction, write
 
@@ -172,6 +175,33 @@ class CommitStore:
             staging.rename(dest)
         return {name: dest / root.name for name, root in roots.items()}
 
+    def _trained_files(self, clip: dict) -> dict[str, Path]:
+        """The clip's video, caption, and pose as training reads them: its blobs, or, when its first turn is too
+        short to train on, copies with the start padded, built once under cache/padded/<clip id>/."""
+        blobs = {kind: self.blobs.path(clip[f"{kind}_digest"], kind) for kind in ("video", "caption", "pose")}
+        annotation = json.loads(self.blobs.path(clip["annotation_digest"], "annotation").read_text(encoding="utf-8"))
+        frames = start_pad(annotation, clip["metadata"]["fps"])
+        if not frames:
+            return blobs
+        cached = self.blobs.root.parents[1] / "cache" / "padded" / clip["clip_id"]
+        if not cached.is_dir():
+            building = cached.with_name(f".{cached.name}.building-{uuid.uuid4().hex}")
+            try:
+                pad_start(blobs["video"], blobs["pose"], annotation, clip["metadata"]["fps"], building)
+            except BaseException:
+                shutil.rmtree(building, ignore_errors=True)
+                raise
+            try:
+                building.rename(cached)
+            except OSError as exc:
+                if not cached.is_dir():
+                    raise
+                telemetry.error(exc, "another view built the padded clip first")
+                shutil.rmtree(building)
+        telemetry.decision("view.pad", {"clip_id": clip["clip_id"], "fps": clip["metadata"]["fps"], "frames": frames},
+                           ["as stored", "pad the start"], "pad the start", f"the first turn needs {frames} more frames")
+        return {kind: cached / f"{kind}{Path(path).suffix}" for kind, path in blobs.items()}
+
     def _link_into(self, commit_id: str, dest: Path) -> dict[str, Path]:
         roots: dict[str, Path] = {}
         for name, entry in self.manifest(commit_id)["datasets"].items():
@@ -181,11 +211,9 @@ class CommitStore:
             for sub in ("videos", "captions", "poses"):
                 (root / sub).mkdir(parents=True, exist_ok=True)
             for clip_id in entry["clips"]:
-                clip = self.clips.get(clip_id)
-                for source, target in (
-                        (self.blobs.path(clip["video_digest"], "video"), root / "videos" / f"{clip_id}.mp4"),
-                        (self.blobs.path(clip["caption_digest"], "caption"), root / "captions" / f"{clip_id}.json"),
-                        (self.blobs.path(clip["pose_digest"], "pose"), root / "poses" / f"{clip_id}.npz")):
-                    os.link(source, target)
+                files = self._trained_files(self.clips.get(clip_id))
+                for kind, sub, suffix in (("video", "videos", ".mp4"), ("caption", "captions", ".json"),
+                                          ("pose", "poses", ".npz")):
+                    os.link(files[kind], root / sub / f"{clip_id}{suffix}")
             roots[name] = root
         return roots
