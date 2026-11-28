@@ -363,6 +363,40 @@ def test_a_clip_rejected_while_its_first_turn_is_short_is_told_about_its_own_fil
     assert not any("first turn" in r or "frame 0" in r for r in result.reasons), result.reasons
 
 
+@pytest.mark.parametrize("broken", ["ffmpeg", "poses"])
+def test_padding_that_breaks_the_clip_is_the_kernels_fault_not_the_agents(tmp_path, monkeypatch, broken):
+    import subprocess
+    import numpy as np
+    from ar_kernel.data import padding
+    from ar_kernel.faults import KernelFault
+
+    def bad_pad(video, pose, annotation, fps, out):
+        if broken == "ffmpeg":
+            raise subprocess.CalledProcessError(1, ["ffmpeg"])
+        files = padding.pad_start(video, pose, annotation, fps, out)
+        with np.load(files["pose"]) as arrays:
+            np.savez(files["pose"], cam_c2w=arrays["cam_c2w"][:-5])
+        return files
+    monkeypatch.setattr("ar_kernel.data.ingest.pad_start", bad_pad)
+    ing = _ingestor(tmp_path)
+    cand = _candidate(tmp_path, seconds=6.0, fps=24, turns=_turns(1.0))
+    with pytest.raises(KernelFault, match="pad"):
+        ing.ingest([cand], node_id="n1", attempt=1)
+
+
+def test_both_checks_of_a_clip_whose_first_turn_is_short_are_recorded(tmp_path):
+    from ar_kernel import telemetry
+    from conftest import telemetry_payload, telemetry_records
+    telemetry.open(tmp_path)
+    telemetry.start("ar.run")
+    ing = _ingestor(tmp_path)
+    [result] = ing.ingest([_candidate(tmp_path, seconds=6.0, fps=24, turns=_turns(1.0))], node_id="n1", attempt=1)
+    assert result.accepted, result.reasons
+    [checker] = [telemetry_payload(tmp_path, d["inputs"]) for d in telemetry_records(tmp_path)
+                 if d["kind"] == "decision" and telemetry_payload(tmp_path, d["inputs"])["check"] == "clip checker"]
+    assert not checker["as_sent"]["ok"] and checker["report"]["ok"] and checker["start_pad_frames"] == 33
+
+
 def test_a_first_turn_event_with_a_long_enough_first_turn_is_accepted(tmp_path):
     ing = _ingestor(tmp_path)
     cand = _candidate(tmp_path, seconds=6.0, fps=24, turns=[

@@ -243,9 +243,16 @@ def test_recipe_check_reports_gate_failures_without_leaving_a_view(env, monkeypa
     seen_populated_view = []
     before = len(_gate_rows(tools, caller))                 # the module's env is shared
 
+    seen_roots = []
+
     def fake_run_in_env(env_name, args, **kwargs):
         views = list((caller.workspace_host.parent / "recipe_check").glob("*/view"))
         seen_populated_view.append(bool(views) and any(any(v.rglob("*.mp4")) for v in views))
+        if "--config" in args:
+            import yaml
+            config = yaml.safe_load(Path(args[args.index("--config") + 1]).read_text())
+            seen_roots.extend((Path(d["root"]), any(Path(d["root"]).rglob("*.mp4")))
+                              for d in config["data"]["datasets"].values())
         return subprocess.CompletedProcess(args, 1, '===AR_FINDINGS===["monkeypatched finding"]\n',
                                            "monkeypatched: no GPU job in unit tests")
 
@@ -261,8 +268,11 @@ def test_recipe_check_reports_gate_failures_without_leaving_a_view(env, monkeypa
         "the gate must have actually built and populated a view before the GPU-job steps ran"
     assert out["ok"] is False
     assert "check_dataset: monkeypatched finding" in out["failures"], out["failures"]
+    trained = tools.run_dir / "cache" / "train_data"
+    assert seen_roots and all(root.is_relative_to(trained) and filled for root, filled in seen_roots)
     leftovers = list((caller.workspace_host.parent / "recipe_check").glob("*"))
     assert leftovers == []
+    assert not list(trained.rglob("recipe_check/*"))           # the trained view of the check is gone too
     assert _gate_rows(tools, caller)[before:] == [(caller.phase, caller.attempt, 0)]
 
 

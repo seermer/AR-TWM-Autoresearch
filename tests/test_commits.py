@@ -94,6 +94,58 @@ def test_the_trained_view_pads_the_start_of_a_clip_whose_first_turn_is_too_short
     assert (again / "videos" / f"{short}.mp4").samefile(root / "videos" / f"{short}.mp4")      # built once
 
 
+def _short_clip(cs, tmp_path, name="short", intrinsics_per_frame=False):
+    ing = Ingestor(CFG, tmp_path, cs.conn)
+    turns = [{"start_s": 0.0, "perspective": "first_person"},
+             {"start_s": 1.0, "event": "A fox runs in.", "perspective": "first_person"}]
+    video, annotation, pose = staged_clip(tmp_path / "staging" / name, 4.0, turns=turns)
+    if intrinsics_per_frame:
+        with np.load(pose) as arrays:
+            c2w, k = arrays["cam_c2w"], arrays["intrinsics"]
+        np.savez(pose, cam_c2w=c2w, intrinsics=np.repeat(k[None], len(c2w), axis=0))
+    [result] = ing.ingest([Candidate(video=video, annotation=annotation, pose=pose, derived_from=DERIVED, named=NAMED)],
+                          node_id="n1", attempt=1)
+    assert result.accepted, result.reasons
+    return result.clip_id
+
+
+def test_the_trained_view_pads_per_frame_intrinsics_with_the_first_frames(store):
+    cs, _, tmp_path = store
+    short = _short_clip(cs, tmp_path, intrinsics_per_frame=True)
+    root = cs.materialize(_commit(cs, _cam([short]), "v", node_id="n1"), tmp_path / "trained", trained=True)["cam"]
+    with np.load(root / "poses" / f"{short}.npz") as poses:
+        k = poses["intrinsics"]
+    assert k.shape == (120 + 41, 3, 3) and np.array_equal(k[0], k[41])
+
+
+def test_a_failed_pad_leaves_no_partial_folder(store, monkeypatch):
+    cs, _, tmp_path = store
+    short = _short_clip(cs, tmp_path)
+    commit = _commit(cs, _cam([short]), "v", node_id="n1")
+    def broken(video, pose, annotation, fps, out):
+        out.mkdir(parents=True)
+        (out / "video.mp4").write_bytes(b"partial")
+        raise OSError("ffmpeg died")
+    monkeypatch.setattr("ar_kernel.archive.commits.pad_start", broken)
+    with pytest.raises(OSError, match="ffmpeg died"):
+        cs.materialize(commit, tmp_path / "trained", trained=True)
+    assert not list((tmp_path / "cache" / "padded").iterdir())
+
+
+def test_a_pad_another_view_built_first_is_used(store, monkeypatch):
+    from ar_kernel.data import padding
+    cs, _, tmp_path = store
+    short = _short_clip(cs, tmp_path)
+    commit = _commit(cs, _cam([short]), "v", node_id="n1")
+    def racing(video, pose, annotation, fps, out):
+        padding.pad_start(video, pose, annotation, fps, out.parent / short)       # the other view wins
+        return padding.pad_start(video, pose, annotation, fps, out)
+    monkeypatch.setattr("ar_kernel.archive.commits.pad_start", racing)
+    root = cs.materialize(commit, tmp_path / "trained", trained=True)["cam"]
+    assert (root / "videos" / f"{short}.mp4").samefile(tmp_path / "cache" / "padded" / short / "video.mp4")
+    assert [p.name for p in (tmp_path / "cache" / "padded").iterdir()] == [short]
+
+
 def _cam(ids):
     return {"cam": {"weight": 1.0, "clips": list(ids)}}
 

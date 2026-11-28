@@ -12,7 +12,7 @@ from ..archive.activity import add_activity
 from ..archive.blobs import BlobStore
 from ..archive.clips import ClipStore
 from ..config import KernelConfig, run_config_path
-from ..faults import disk_fault
+from ..faults import KernelFault, disk_fault
 from ..isolation import EXCLUDED_CLIP, copies_held_out, host_roots, scrub
 from ..process_digest import _shape
 from . import annotation as ann
@@ -243,14 +243,23 @@ class Ingestor:
         # The training view pads the start of a clip whose first turn is too short (data.padding): such a clip
         # is checked as sent, then, when only its turns' lengths fail, as the view will hold it.
         pad = ann.start_pad(annotation, info.fps) if info.fps else 0     # no frame rate: the checker rejects it
-        report, named = checked(held)
-        if pad and not report["ok"] and all("to be trained on" in e for e in report["errors"]):
-            report, named = checked(pad_start(held["video"], pose, annotation, info.fps, held["video"].parent / "padded"))
-        if not self._passes("clip checker", {"report": report, "start_pad_frames": pad},
+        trained = ann.shifted(annotation, pad / info.fps) if pad else annotation
+        trained_frames = int((info.frames + pad) / (info.fps / ann.FPS)) if info.fps else 0
+        sent, named = checked(held)
+        report = sent
+        if pad and not sent["ok"] and all("to be trained on" in e for e in sent["errors"]):
+            # The clip as the view will hold it: it differs only in its first turn, so any other failure is the
+            # padding's, not the agent's.
+            try:
+                report, _ = checked(pad_start(held["video"], pose, annotation, info.fps, held["video"].parent / "padded"))
+            except (subprocess.SubprocessError, OSError, ValueError, CheckerError) as exc:
+                raise KernelFault(f"padding a candidate's start failed: {type(exc).__name__}: {exc}") from exc
+            if not report["ok"] and (any("to be trained on" not in e for e in report["errors"])
+                                     or not ann.short_turns(trained, trained_frames)):
+                raise KernelFault(f"the clip checker refuses a candidate padded at its start: {report['errors']}")
+        if not self._passes("clip checker", {"as_sent": sent, "report": report, "start_pad_frames": pad},
                             [] if report["ok"] else report["errors"]):
             frames = int(info.frames / (info.fps / ann.FPS)) if info.fps else 0     # the loader's 24 fps count
-            trained = ann.shifted(annotation, pad / info.fps) if pad else annotation
-            trained_frames = int((info.frames + pad) / (info.fps / ann.FPS)) if info.fps else 0
             reasons = set()
             for error in report["errors"]:
                 if "shorter than one training window" in error:
