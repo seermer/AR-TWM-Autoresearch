@@ -14,6 +14,8 @@ BUILTIN_NAMES = {"sekai_real_hq", "spatialvid_hq", "sekai_game_walking", "sekai_
 NAME_RE = re.compile(r"^[a-z][a-z0-9_]{0,39}$")
 # Written into every view materialize() builds; the only directories it will replace.
 VIEW_MARKER = ".ar_view"
+# The view training reads, beside the view of the commit as stored; agents never see it (its clips may be padded).
+TRAINED_VIEW = "trained_view"
 
 class CommitError(ValueError):
     """The proposed data commit is invalid."""
@@ -153,9 +155,10 @@ class CommitStore:
     def manifest(self, commit_id: str) -> dict:
         return json.loads(self.get(commit_id)["manifest"])
 
-    def materialize(self, commit_id: str, dest: Path) -> dict[str, Path]:
-        """Atomically replace a marked view with exactly this commit's hardlinked clips.
-        Only marked destinations may be removed; the blob store retains its own links."""
+    def materialize(self, commit_id: str, dest: Path, *, trained: bool = False) -> dict[str, Path]:
+        """Atomically replace a marked view with exactly this commit's hardlinked clips: as stored, or, when
+        `trained`, as training reads them. Only marked destinations may be removed; the blob store retains its
+        own links."""
         dest = Path(dest)
         if dest.exists() and any(dest.iterdir()) and not (dest / VIEW_MARKER).is_file():
             raise CommitError(f"{dest} exists and is not a kernel-built view; refusing to replace it")
@@ -165,7 +168,7 @@ class CommitStore:
             shutil.rmtree(staging)
         staging.mkdir()
         (staging / VIEW_MARKER).write_text(commit_id + "\n")
-        roots = self._link_into(commit_id, staging)
+        roots = self._link_into(commit_id, staging, trained)
         if dest.exists():
             retired = dest.with_name(f".{dest.name}.retired-{os.getpid()}")
             dest.rename(retired)
@@ -202,7 +205,7 @@ class CommitStore:
                            ["as stored", "pad the start"], "pad the start", f"the first turn needs {frames} more frames")
         return {kind: cached / f"{kind}{Path(path).suffix}" for kind, path in blobs.items()}
 
-    def _link_into(self, commit_id: str, dest: Path) -> dict[str, Path]:
+    def _link_into(self, commit_id: str, dest: Path, trained: bool) -> dict[str, Path]:
         roots: dict[str, Path] = {}
         for name, entry in self.manifest(commit_id)["datasets"].items():
             if entry["weight"] <= 0 or not entry["clips"]:
@@ -211,7 +214,9 @@ class CommitStore:
             for sub in ("videos", "captions", "poses"):
                 (root / sub).mkdir(parents=True, exist_ok=True)
             for clip_id in entry["clips"]:
-                files = self._trained_files(self.clips.get(clip_id))
+                clip = self.clips.get(clip_id)
+                files = self._trained_files(clip) if trained else {
+                    kind: self.blobs.path(clip[f"{kind}_digest"], kind) for kind in ("video", "caption", "pose")}
                 for kind, sub, suffix in (("video", "videos", ".mp4"), ("caption", "captions", ".json"),
                                           ("pose", "poses", ".npz")):
                     os.link(files[kind], root / sub / f"{clip_id}{suffix}")

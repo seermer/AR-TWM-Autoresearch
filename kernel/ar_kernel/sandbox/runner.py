@@ -12,6 +12,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from .. import fs, telemetry
+from ..archive.commits import TRAINED_VIEW
 from ..faults import KernelFault
 from ..guards import device_minors
 from ..subproc import project_env, run_sandbox
@@ -26,7 +27,7 @@ class Mounts:
     sockets: Path
     agent_readonly: bool = False
     # node id -> node dir of each finished node, mounted read-only at /nodes/<id>. Its eval/ is hidden:
-    # per-case outputs would let an agent fit the proxy cases. So is each attempt's training view, which holds
+    # per-case outputs would let an agent fit the proxy cases. So is each attempt's trained view, which holds
     # the kernel's own padding of clips.
     nodes: dict[str, Path] = field(default_factory=dict)
     # The agent code that runs, mounted read-only at /code, when it is not the tree at /agent
@@ -140,7 +141,7 @@ def bwrap_args(mounts: Mounts, command, env, env_dir: Path, shm_gb: float,
         environment["AR_CODE_DIR"] = "/code"
     for node, path in mounts.nodes.items():
         argv += ["--ro-bind", str(path), f"/nodes/{node}"]
-        hidden = [Path(path) / "eval", *sorted(Path(path).glob("attempts/*/view"))]
+        hidden = [Path(path) / "eval", *sorted(Path(path).glob(f"attempts/*/{TRAINED_VIEW}"))]
         for inside in (f"/nodes/{node}/{p.relative_to(path)}" for p in hidden if p.is_dir()):
             argv += ["--size", "4096", "--tmpfs", inside, "--remount-ro", inside]
     for n, path in enumerate(mounts.earlier, 1):

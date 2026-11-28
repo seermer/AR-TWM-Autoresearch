@@ -68,7 +68,7 @@ def test_materialize_builds_hardlinked_standard_roots(store):
     assert (root / "poses" / f"{ids[0]}.npz").exists()
     assert (root / "videos" / f"{ids[0]}.mp4").stat().st_nlink >= 2  # hardlink, not a copy
 
-def test_materialize_pads_the_start_of_a_clip_whose_first_turn_is_too_short_and_reuses_the_pad(store):
+def test_the_trained_view_pads_the_start_of_a_clip_whose_first_turn_is_too_short_and_reuses_the_pad(store):
     cs, ids, tmp_path = store
     ing = Ingestor(CFG, tmp_path, cs.conn)
     turns = [{"start_s": 0.0, "perspective": "first_person"},
@@ -78,7 +78,10 @@ def test_materialize_pads_the_start_of_a_clip_whose_first_turn_is_too_short_and_
                           node_id="n1", attempt=1)
     assert result.accepted, result.reasons
     short = result.clip_id
-    root = cs.materialize(_commit(cs, _cam([ids[0], short]), "v", node_id="n1"), tmp_path / "view")["cam"]
+    commit = _commit(cs, _cam([ids[0], short]), "v", node_id="n1")
+    stored = cs.materialize(commit, tmp_path / "view")["cam"]
+    assert (stored / "videos" / f"{short}.mp4").samefile(cs.blobs.path(cs.clips.get(short)["video_digest"], "video"))
+    root = cs.materialize(commit, tmp_path / "trained_view", trained=True)["cam"]
     pad = 41                                    # 30 fps frames until turn 2 starts at frame 57 of 24 fps
     assert probe_video(root / "videos" / f"{short}.mp4").frames == 120 + pad
     with np.load(root / "poses" / f"{short}.npz") as poses:
@@ -87,7 +90,7 @@ def test_materialize_pads_the_start_of_a_clip_whose_first_turn_is_too_short_and_
     assert round(segments[1]["time_range_s"][0] * 24) == 57
     assert probe_video(cs.blobs.path(cs.clips.get(short)["video_digest"], "video")).frames == 120     # the pool's copy
     assert (root / "videos" / f"{ids[0]}.mp4").samefile(cs.blobs.path(cs.clips.get(ids[0])["video_digest"], "video"))
-    again = cs.materialize(_commit(cs, _cam([short]), "w", node_id="n1"), tmp_path / "view2")["cam"]
+    again = cs.materialize(_commit(cs, _cam([short]), "w", node_id="n1"), tmp_path / "trained2", trained=True)["cam"]
     assert (again / "videos" / f"{short}.mp4").samefile(root / "videos" / f"{short}.mp4")      # built once
 
 
