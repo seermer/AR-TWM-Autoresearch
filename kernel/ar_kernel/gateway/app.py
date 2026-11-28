@@ -155,9 +155,13 @@ class Upstream:
 
     def _openai(self) -> openai.AsyncOpenAI:
         if self._client is None:
-            http = httpx.AsyncClient(transport=self._transport, timeout=self._timeout) if self._transport else None
-            self._client = openai.AsyncOpenAI(base_url=self._base, api_key=self._api_key, timeout=self._timeout,
-                                              max_retries=0, http_client=http)     # the retries are post's
+            # A test's transport, in a client that follows redirects as the OpenAI client's own does.
+            http = (httpx.AsyncClient(transport=self._transport, timeout=self._timeout, follow_redirects=True)
+                    if self._transport else None)
+            # The retries are post's; no headers from OPENAI_ORG_ID or OPENAI_PROJECT_ID (from_env reads the rest).
+            self._client = openai.AsyncOpenAI(
+                base_url=self._base, api_key=self._api_key, timeout=self._timeout, max_retries=0, http_client=http,
+                default_headers={"OpenAI-Organization": openai.Omit(), "OpenAI-Project": openai.Omit()})
         return self._client
 
     async def _send(self, path: str, body: dict) -> tuple[int, dict]:
@@ -170,7 +174,8 @@ class Upstream:
             except openai.APIConnectionError as exc:        # no reply: a connection error or a timeout
                 telemetry.error(exc, "HTTP 599")
                 sp.status, sp.output = "error", {"status": 599}
-                return 599, {"error": f"{type(exc).__name__}: {exc}"}
+                cause = exc.__cause__ or exc                # the HTTP library's error
+                return 599, {"error": f"{type(cause).__name__}: {cause}"}
             status = r.status_code
             try:
                 payload = r.json() if r.content else {}

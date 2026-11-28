@@ -612,3 +612,54 @@ def test_a_connection_error_is_retried_and_one_client_serves_every_request():
         return first, second, client is up._client
     first, second, same = asyncio.run(two())
     assert (first.status, first.attempts, second.status, second.attempts, same) == (200, 2, 200, 1, True)
+
+
+def test_a_request_carries_no_header_from_other_openai_variables_and_a_lost_reply_names_its_error(monkeypatch):
+    import asyncio
+    monkeypatch.setenv("OPENAI_ORG_ID", "org-x")
+    monkeypatch.setenv("OPENAI_PROJECT_ID", "proj-y")
+    seen = []
+    def lost(request):
+        seen.append(request)
+        raise httpx.ConnectError("Connection reset by peer", request=request)
+    up = Upstream("https://api.example/v1", "k", timeout_s=5, wait_s=0, transport=httpx.MockTransport(lost))
+    reply = asyncio.run(up.post("/responses", {"model": "m"}))
+    assert (reply.status, reply.payload) == (599, {"error": "ConnectError: Connection reset by peer"})
+    assert not {"openai-organization", "openai-project"} & set(seen[0].headers)
+
+
+def test_the_openai_client_forwards_to_a_real_server():
+    """No test transport: the request goes through the OpenAI client's own HTTP stack."""
+    import asyncio
+    import threading
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def do_POST(self):
+            body = self.rfile.read(int(self.headers["content-length"]))
+            code, out = (429, {"error": {"message": "slow down"}}) if self.path.endswith("/busy") else \
+                (200, {"id": "ok", "auth": self.headers["authorization"], "echo": json.loads(body)})
+            data = json.dumps(out).encode()
+            self.send_response(code)
+            self.send_header("content-type", "application/json")
+            self.send_header("content-length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    async def no_sleep(_s):
+        pass
+    up = Upstream(f"http://127.0.0.1:{server.server_address[1]}/v1", "sk-k", timeout_s=5, wait_s=0, sleep=no_sleep)
+    async def calls():
+        return (await up.post("/chat/completions", {"model": "m", "messages": [{"role": "user", "content": "hé"}]}),
+                await up.post("/busy", {"model": "m"}))
+    try:
+        ok, busy = asyncio.run(calls())
+    finally:
+        server.shutdown()
+    assert ok.status == 200 and ok.payload["auth"] == "Bearer sk-k" and ok.payload["echo"]["messages"][0]["content"] == "hé"
+    assert (busy.status, busy.payload) == (429, {"error": {"message": "slow down"}})
