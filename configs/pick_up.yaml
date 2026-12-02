@@ -1,0 +1,13 @@
+# `ar run --config configs/pick_up.yaml`: score the pick_up skill benchmark instead of the default cases.
+# Only the keys that differ from kernel.yaml.
+eval:
+  data: ../WBench/data_pick_up
+  data_repo: seermer/SkillWBench-PickUp     # HF dataset scripts/download_weights.py fetches `data` from
+  cases: configs/pick_up_cases.txt
+  proxy_size: 60
+  score_weights:
+    subject_action_adherence: 16     # the skill: half the score, the 16 other metrics the cases list the rest
+  target_skill:
+    name: picking up an object
+    sentence: the subject picks up the object the text names
+    description: the video starts with one or more objects lying within reach of the subject, on the ground or on a low surface; in a first-person video the subject is the viewer, whose own hands do it. When a turn's text says the subject picks up an object, the subject reaches for that object and lifts it during that turn, while the other objects stay where they are. This can happen in any turn, and in one or two turns of a video, each time for a different object
