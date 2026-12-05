@@ -72,17 +72,13 @@ PERMANENT = {
         'no boot id on this host',
     'telemetry/writer.py::_task: except RuntimeError':
         'no event loop in this thread',
-    'tools/batched_ask.py::submit: .submit':
-        'JobQueue.submit, not a pool',
-    'tools/captioner.py::submit: .submit':
-        'JobQueue.submit, not a pool',
     'tools/gpu_jobs.py::GpuJob.submit: .submit':
         'JobQueue.submit, not a pool',
     'tools/gpu_jobs.py::register_gpu_tools.annotate_camera: .submit':
         'JobQueue.submit, not a pool',
     'tools/gpu_jobs.py::register_gpu_tools.submit: .submit':
         'JobQueue.submit, not a pool',
-    'tools/locate_events.py::submit: .submit':
+    'tools/jobs.py::JobQueue.submitted: .submit':
         'JobQueue.submit, not a pool',
     'tools/jobs.py::JobQueue._run_one: except Exception':
         'the job span ends with the exception (_finalize)',

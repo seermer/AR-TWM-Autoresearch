@@ -143,7 +143,7 @@ class LocateEventsBackend:
 
 
 def submit(q, caller, items) -> dict:
-    """Validate a locate_events call and queue its job; returns {"job_id"}."""
+    """Validate a locate_events call and queue its job; returns {"job_id"} and, on a repeat, a "note"."""
     items = listed(caller, items, "items")
     if not items:
         raise ToolError("items is empty")
@@ -171,8 +171,8 @@ def submit(q, caller, items) -> dict:
                 bad[n] = f"not a readable video: {exc}"[:300]
         seen.add(container_path(item["video"]))
     refuse(caller, TOOL, items, bad)
-    return {"job_id": q.submit(caller, TOOL, {"items": [
-        {"video": container_path(i["video"]), "events": [" ".join(e.split()) for e in i["events"]]} for i in items]})}
+    return q.submitted(caller, TOOL, {"items": [
+        {"video": container_path(i["video"]), "events": [" ".join(e.split()) for e in i["events"]]} for i in items]})
 
 
 Items = Annotated[list[dict[str, Any]] | str, items_schema("the clips to look at, one item each", {

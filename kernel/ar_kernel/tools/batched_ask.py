@@ -123,7 +123,7 @@ def check_query(caller, query, max_images: int) -> None:
 
 
 def submit(q, caller, queries) -> dict:
-    """Validate a batched_ask call and queue its job; returns {"job_id"}."""
+    """Validate a batched_ask call and queue its job; returns {"job_id"} and, on a repeat, a "note"."""
     queries = listed(caller, queries, "queries")
     if not queries:
         raise ToolError("queries is empty")
@@ -139,9 +139,9 @@ def submit(q, caller, queries) -> dict:
             telemetry.error(exc, "a bad item")
             bad[n] = str(exc)
     refuse(caller, TOOL, queries, bad)
-    return {"job_id": q.submit(caller, TOOL, {"queries": [
+    return q.submitted(caller, TOOL, {"queries": [
         {"question": query["question"], "images": [container_path(p) for p in query.get("images") or []]}
-        for query in queries]})}
+        for query in queries]})
 
 
 Queries = Annotated[list[dict[str, Any]] | str, items_schema("the queries, one item each", {

@@ -80,7 +80,7 @@ class CaptionBackend:
 
 
 def submit(q, caller, paths, prompt: str) -> dict:
-    """Validate a caption_videos call and queue its job; returns {"job_id"}."""
+    """Validate a caption_videos call and queue its job; returns {"job_id"} and, on a repeat, a "note"."""
     paths = listed(caller, paths, "paths")
     if not paths:
         raise ToolError("paths is empty")
@@ -97,7 +97,7 @@ def submit(q, caller, paths, prompt: str) -> dict:
             telemetry.error(exc, "a bad item")
             bad[n] = str(exc)
     refuse(caller, TOOL, paths, bad)
-    return {"job_id": q.submit(caller, TOOL, {"paths": [container_path(str(p)) for p in paths], "prompt": prompt})}
+    return q.submitted(caller, TOOL, {"paths": [container_path(str(p)) for p in paths], "prompt": prompt})
 
 
 def register_caption_tool(mcp, kit, q) -> None:

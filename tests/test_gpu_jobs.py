@@ -633,3 +633,15 @@ def test_gpu_memory_not_given_back_after_a_job_is_an_alert(tmp_path):
     [alert] = [r for r in telemetry_records(run) if r["kind"] == "alert"]
     assert alert["name"] == "job.gpu_memory_held" and alert["details"]["after"] == {"0": 9000}
     assert tree.check(tree.load(run)) == []
+
+
+def test_a_job_repeating_a_recent_one_of_the_same_tool_gets_a_note(env):
+    q, caller, ws, staging, run = env
+    args = {"items": [{"prompt": "a quiet beach", "seed": 1}]}
+    first = q.submitted(caller, "rollout_fake", args)
+    second = q.submitted(caller, "rollout_fake", args)
+    assert set(first) == {"job_id"}
+    assert second["note"].startswith("This is job 2 of rollout_fake in the last 10 minutes.")
+    for job in q._jobs.values():
+        job.created -= 600
+    assert set(q.submitted(caller, "rollout_fake", args)) == {"job_id"}

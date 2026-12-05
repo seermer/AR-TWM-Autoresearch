@@ -22,6 +22,7 @@ from ..subproc import KILL_FORCE_GRACE_SECONDS, KILL_GRACE_SECONDS, run_in_env
 from .server import SHOWN, ToolError, ToolHealth, fault_or_count, publish
 
 _DEFAULT_POLL_S = 1.0
+REPEAT_WINDOW_S = 600                 # a model-loading tool job sent within this of another gets a note
 # Shutdown waits for cancellation polling and both process-group kill grace periods.
 _SHUTDOWN_JOIN_S = _DEFAULT_POLL_S + KILL_GRACE_SECONDS + KILL_FORCE_GRACE_SECONDS + 5
 
@@ -140,6 +141,19 @@ class JobQueue:
             self._cancel[job.id] = threading.Event()
         self._todo.put(job.id)
         return job.id
+
+    def submitted(self, caller, backend_name: str, args: dict) -> dict:
+        """{job_id} of a newly queued job of a tool that loads its model for every job, with a note when the
+        caller already sent that tool other jobs within REPEAT_WINDOW_S."""
+        with self._cond:                          # one count per job, even for calls at the same moment
+            recent = sum(j.token == caller.token and j.backend == backend_name and
+                         time.time() - j.created < REPEAT_WINDOW_S for j in self._jobs.values())
+            out = {"job_id": self.submit(caller, backend_name, args)}
+        if recent:
+            out["note"] = (f"This is job {recent + 1} of {backend_name} in the last {REPEAT_WINDOW_S // 60} minutes. "
+                           "Every job loads the model again, which is very expensive; items sent in one job share "
+                           "one load.")
+        return out
 
     def status(self, caller, job_id: str) -> dict:
         with self._cond:
@@ -321,7 +335,7 @@ def run_cancellable(env: str, args: list[str], *, cwd: Path, cancel: threading.E
 def register_job_tools(mcp, kit, q: JobQueue) -> None:
     @mcp.tool(name="job_status", description="State and progress of a GPU job and, once it finished, "
               "`result_file` (the full result as JSON, under /workspace/staging/results/) and `summary` (items, "
-              "how many failed, the first errors).")
+              "how many failed, the first errors). To wait for a job, call job_wait.")
     async def job_status(job_id: Annotated[str, Field(description="the job_id a GPU tool returned (its first 8 characters are enough)")], ctx: Context) -> dict[str, Any]:
         return await kit.call(ctx, "job_status", {"job_id": job_id}, lambda c: q.status(c, job_id))
 
