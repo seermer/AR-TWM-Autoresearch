@@ -292,6 +292,24 @@ def test_a_snapshot_skips_the_gate_recipe_check_passed_in_this_attempt(env, monk
     assert _gate_rows(tools, caller)[before:] == [(caller.phase, caller.attempt, 1)] * 3          # one per run of the gate
 
 
+def test_the_attempts_training_config_builds_after_a_recipe_check_in_the_same_attempt(env, monkeypatch):
+    from ar_kernel.archive.blobs import BlobStore
+    from ar_kernel.archive.clips import ClipStore
+    from ar_kernel.archive.commits import CommitStore
+    from ar_kernel.train.gate import resolve_config
+    tools, caller, results, run = env
+    commit = tools.commit(caller, {"cam": {"weight": 1.0, "clips": [r["clip_id"] for r in results]}},
+                          "for training")["commit_id"]
+    monkeypatch.setattr("ar_kernel.train.gate.run_in_env",
+                        lambda env_name, args, **kw: subprocess.CompletedProcess(args, 0, "", ""))
+    recipe = {"optimizer.max_steps": 1, "optimizer.epochs": 1, "optimizer.grad_accum_steps": 1}
+    assert tools.recipe_check(caller, recipe, commit)["ok"]
+    conn = open_db(run)
+    store = CommitStore(conn, BlobStore(run, conn), ClipStore(conn))
+    attempt = caller.workspace_host.parent
+    assert resolve_config(CFG, store, run, recipe, commit, caller.node, attempt).is_file()
+
+
 def test_recipe_check_is_refused_at_once_while_a_gpu_job_holds_the_gpus(env):
     tools, caller, results, _ = env
     commit = tools.commit(caller, {"cam": {"weight": 1.0, "clips": [r["clip_id"] for r in results]}},

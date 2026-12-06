@@ -232,7 +232,7 @@ class DataTools:
                     self.gpu_lock.release()
         finally:
             fs.rmtree(scratch, ignore_errors="a check's scratch folder")
-            fs.rmtree(trained_view(self.run_dir, scratch), ignore_errors="a check's scratch folder")
+            fs.rmtree(trained_view(self.run_dir, scratch).parent, ignore_errors="a check's scratch folder")
         telemetry.decision("recipe.gate", {"recipe": recipe, "data_commit": data_commit, "parent_commit": parent_commit},
                            ["pass", "refuse"], "refuse" if failures else "pass", "\n".join(failures) or "no findings")
         add_activity(self.run_dir, node=caller.node, phase=caller.phase, attempt=caller.attempt, kind="gate",

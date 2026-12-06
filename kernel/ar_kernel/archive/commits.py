@@ -18,7 +18,7 @@ VIEW_MARKER = ".ar_view"
 def trained_view(run_dir: Path, out_dir: Path) -> Path:
     """Where the view training reads is built, for the view of the commit as stored at `out_dir`/view: under the
     run's cache, which no agent sees, since its clips may be padded."""
-    return Path(run_dir) / "cache" / "train_data" / Path(out_dir).relative_to(run_dir)
+    return Path(run_dir) / "cache" / "train_data" / Path(out_dir).relative_to(run_dir) / "view"
 
 
 class CommitError(ValueError):
