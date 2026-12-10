@@ -44,7 +44,7 @@ def test_a_new_run_without_max_nodes_creates_nothing(tmp_path, monkeypatch, caps
     assert "--max-nodes" in capsys.readouterr().err and not (tmp_path / "r2").exists()
 
 
-def _existing_run(tmp_path, monkeypatch, num_gpus=4, root="scored"):
+def _existing_run(tmp_path, monkeypatch, num_gpus=4, root="scored", captioner=None):
     monkeypatch.setattr(cli.KernelConfig, "runs_dir", property(lambda self: tmp_path))
     monkeypatch.delenv("CUDA_VISIBLE_DEVICES", raising=False)
     monkeypatch.setenv("OPENAI_API_KEY", "sk-test-key")
@@ -52,6 +52,7 @@ def _existing_run(tmp_path, monkeypatch, num_gpus=4, root="scored"):
     run = tmp_path / "r1"
     (run / "config").mkdir(parents=True)
     raw = yaml.safe_load((REPO / "configs" / "kernel.yaml").read_text())
+    raw["captioner"]["model"] = captioner or raw["captioner"]["model"]
     judge = {"kind": "local", "model": raw["captioner"]["model"], "url": None}
     (run / "config" / "run.json").write_text(json.dumps(
         {"metric_set": ["m"], "case_ids": ["1"], "versions": {}, "judge": judge}))
@@ -99,6 +100,18 @@ def test_resume_chooses_gpus_by_the_runs_frozen_config(tmp_path, monkeypatch):
     with pytest.raises(Reached):
         cli.main(["run", "--run-id", "r1", "--resume"])
     assert fit == [(8, list(range(8)))]      # the fit check reads the frozen config too
+
+
+def test_resume_checks_the_judge_against_the_runs_frozen_config(tmp_path, monkeypatch):
+    _existing_run(tmp_path, monkeypatch, captioner="org/other-judge")     # the live config names another
+    monkeypatch.delenv("VLM_API_KEY", raising=False)
+    monkeypatch.setattr(cli, "check_tools_fit", lambda cfg, gpus: None)
+
+    def reached(*args, **kwargs):
+        raise Reached
+    monkeypatch.setattr(cli, "AgentsRepo", reached)              # the step after the checks
+    with pytest.raises(Reached):
+        cli.main(["run", "--run-id", "r1", "--resume"])
 
 
 def test_a_run_with_cuda_visible_devices_set_creates_nothing(tmp_path, monkeypatch):

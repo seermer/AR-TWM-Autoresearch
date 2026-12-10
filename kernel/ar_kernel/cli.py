@@ -209,7 +209,7 @@ def _run(cfg, args) -> int:
                                "use another --run-id")
     try:
         if args.resume:
-            judge = check_resume(cfg, args.run_id, os.environ)
+            judge = check_resume(KernelConfig.for_run(run_dir), args.run_id, os.environ)
         else:
             new = check_new_run(cfg, args.run_id, os.environ)
     except PreflightError as exc:
