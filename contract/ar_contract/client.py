@@ -35,16 +35,24 @@ def reasoning_of(message: dict) -> str | None:
     return message.get("reasoning") or message.get("reasoning_content") or ""
 
 
+def reasoning_field(message: dict) -> str:
+    """The field `reasoning_of` read: a provider wants its reasoning back under the name it used."""
+    return "reasoning" if message.get("reasoning") or "reasoning_content" not in message else "reasoning_content"
+
+
 class ReasoningChatOpenAI(ChatOpenAI):
-    """Round-trip Chat Completions reasoning in additional_kwargs['reasoning'] and outgoing assistant messages."""
+    """Round-trip Chat Completions reasoning in additional_kwargs['reasoning'] and outgoing assistant messages,
+    under the field the reply carried it in (additional_kwargs['reasoning_field'])."""
 
     def _create_chat_result(self, response, generation_info=None):
         result = super()._create_chat_result(response, generation_info)
         raw = response if isinstance(response, dict) else response.model_dump()
         for generation, choice in zip(result.generations, raw.get("choices") or []):
-            reasoning = reasoning_of(choice.get("message") or {})
+            message = choice.get("message") or {}
+            reasoning = reasoning_of(message)
             if reasoning is not None:
                 generation.message.additional_kwargs["reasoning"] = reasoning
+                generation.message.additional_kwargs["reasoning_field"] = reasoning_field(message)
         return result
 
     def _get_request_payload(self, input_, *, stop=None, **kwargs):
@@ -52,7 +60,8 @@ class ReasoningChatOpenAI(ChatOpenAI):
         # payload["messages"] is built one-to-one from these messages
         for message, sent in zip(self._convert_input(input_).to_messages(), payload.get("messages", [])):
             if isinstance(message, AIMessage) and "reasoning" in message.additional_kwargs:
-                sent["reasoning"] = message.additional_kwargs["reasoning"]
+                field = message.additional_kwargs.get("reasoning_field", "reasoning")
+                sent[field] = message.additional_kwargs["reasoning"]
         return payload
 
 

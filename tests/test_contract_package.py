@@ -221,20 +221,22 @@ def test_reasoning_round_trips_through_the_chat_model():
     assert assistants[1]["tool_calls"][0]["id"] == "c1"
 
 
-@pytest.mark.parametrize("message,expected", [
-    ({"reasoning_content": "backup"}, "backup"),                        # only the other name
-    ({"reasoning": "", "reasoning_content": "backup"}, "backup"),       # reasoning empty
-    ({"reasoning": None, "reasoning_content": "backup"}, "backup"),
-    ({"reasoning": "main", "reasoning_content": "other"}, "main"),      # reasoning wins
+@pytest.mark.parametrize("message,expected,field", [
+    ({"reasoning_content": "backup"}, "backup", "reasoning_content"),                     # only the other name
+    ({"reasoning_content": ""}, "", "reasoning_content"),
+    ({"reasoning": "", "reasoning_content": "backup"}, "backup", "reasoning_content"),    # reasoning empty
+    ({"reasoning": None, "reasoning_content": "backup"}, "backup", "reasoning_content"),
+    ({"reasoning": "main", "reasoning_content": "other"}, "main", "reasoning"),           # reasoning wins
 ])
-def test_reasoning_content_is_only_the_fallback(message, expected):
+def test_reasoning_content_is_only_the_fallback_and_goes_back_under_its_own_name(message, expected, field):
+    """A provider that replies with `reasoning_content` (DeepSeek) refuses a history that sends it back as `reasoning`."""
     from langchain_core.messages import HumanMessage
     seen = []
     model = _stub_model([_chat_reply({"role": "assistant", "content": "hi", **message})] * 2, seen)
     first = model.invoke([HumanMessage("go")])
     assert first.additional_kwargs["reasoning"] == expected and "reasoning_content" not in first.additional_kwargs
     model.invoke([HumanMessage("go"), first, HumanMessage("more")])
-    assert seen[1]["messages"][1] == {"role": "assistant", "content": "hi", "reasoning": expected}
+    assert seen[1]["messages"][1] == {"role": "assistant", "content": "hi", field: expected}
 
 
 def test_reasoning_is_never_invented():
