@@ -94,6 +94,30 @@ def test_the_trained_view_pads_the_start_of_a_clip_whose_first_turn_is_too_short
     assert (again / "videos" / f"{short}.mp4").samefile(root / "videos" / f"{short}.mp4")      # built once
 
 
+def test_without_padding_training_reads_the_clip_as_stored_and_skips_its_short_first_turn(store):
+    """train.pad_short_first_turn false: the trained view holds the stored clip, the training config asks
+    WorldModel to skip a too-short first turn, and WorldModel's checker accepts the clip under it."""
+    import dataclasses
+    import yaml
+    from ar_kernel.archive.commits import trained_view
+    from ar_kernel.data.checker import check_clip
+    from ar_kernel.train.gate import resolve_config
+    cs, ids, tmp_path = store
+    short = _short_clip(cs, tmp_path)
+    commit = _commit(cs, _cam([ids[0], short]), "v", node_id="n1")
+    raw = {**CFG.raw, "train": {**CFG.raw["train"], "pad_short_first_turn": False}}
+    cfg = dataclasses.replace(CFG, raw=raw)
+    out = tmp_path / "nodes" / "n1" / "attempts" / "improve_recipe-1"
+    resolved = resolve_config(cfg, cs, tmp_path, {}, commit, "n1", out)
+    root = trained_view(tmp_path, out) / "cam"
+    assert (root / "videos" / f"{short}.mp4").samefile(cs.blobs.path(cs.clips.get(short)["video_digest"], "video"))
+    assert yaml.safe_load(resolved.read_text())["data"]["skip_short_first_prompt"] is True
+    assert check_clip(cfg, root, resolved)["ok"]
+    padded = resolve_config(CFG, cs, tmp_path, {}, commit, "n1", out)
+    assert "skip_short_first_prompt" not in yaml.safe_load(padded.read_text())["data"]
+    assert probe_video(root / "videos" / f"{short}.mp4").frames == 120 + 41
+
+
 def _short_clip(cs, tmp_path, name="short", intrinsics_per_frame=False):
     ing = Ingestor(CFG, tmp_path, cs.conn)
     turns = [{"start_s": 0.0, "perspective": "first_person"},

@@ -159,10 +159,10 @@ class CommitStore:
     def manifest(self, commit_id: str) -> dict:
         return json.loads(self.get(commit_id)["manifest"])
 
-    def materialize(self, commit_id: str, dest: Path, *, trained: bool = False) -> dict[str, Path]:
+    def materialize(self, commit_id: str, dest: Path, *, trained: bool = False, pad: bool = True) -> dict[str, Path]:
         """Atomically replace a marked view with exactly this commit's hardlinked clips: as stored, or, when
-        `trained`, as training reads them. Only marked destinations may be removed; the blob store retains its
-        own links."""
+        `trained`, as training reads them (with short first turns padded unless `pad` is false). Only marked
+        destinations may be removed; the blob store retains its own links."""
         dest = Path(dest)
         if dest.exists() and any(dest.iterdir()) and not (dest / VIEW_MARKER).is_file():
             raise CommitError(f"{dest} exists and is not a kernel-built view; refusing to replace it")
@@ -172,7 +172,7 @@ class CommitStore:
             shutil.rmtree(staging)
         staging.mkdir()
         (staging / VIEW_MARKER).write_text(commit_id + "\n")
-        roots = self._link_into(commit_id, staging, trained)
+        roots = self._link_into(commit_id, staging, trained and pad)     # unpadded, training reads the clips as stored
         if dest.exists():
             retired = dest.with_name(f".{dest.name}.retired-{os.getpid()}")
             dest.rename(retired)

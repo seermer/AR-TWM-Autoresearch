@@ -64,7 +64,7 @@ def steps_per_epoch(manifest: dict, n_gpus: int, grad_accum: int) -> tuple[int, 
     return epoch_windows, per_rank // grad_accum
 
 def build_resolved_config(base_recipe: Path, recipe: dict, roots: dict[str, Path], manifest: dict,
-                          node_id: str, node_dir: Path, run_dir: Path) -> dict:
+                          node_id: str, node_dir: Path, run_dir: Path, skip_short_first_prompt: bool = False) -> dict:
     resolved = yaml.safe_load(Path(base_recipe).read_text(encoding="utf-8"))
     for dotted, value in recipe.items():
         _assign(resolved, dotted, value)
@@ -77,6 +77,8 @@ def build_resolved_config(base_recipe: Path, recipe: dict, roots: dict[str, Path
                           "weight": entry["weight"]}
     resolved["data"]["sources"] = {}
     resolved["data"]["datasets"] = datasets
+    if skip_short_first_prompt:
+        resolved["data"]["skip_short_first_prompt"] = True
 
     train_dir = Path(node_dir) / "train"
     resolved["run"]["name"] = f"node_{node_id}"
@@ -96,8 +98,9 @@ def lora_of(resolved: Path) -> tuple[int, int]:
     return int(lora["rank"]), int(lora["alpha"])
 
 def write_resolved_config(base_recipe: Path, recipe: dict, roots: dict[str, Path], manifest: dict,
-                          node_id: str, node_dir: Path, run_dir: Path) -> Path:
-    resolved = build_resolved_config(base_recipe, recipe, roots, manifest, node_id, node_dir, run_dir)
+                          node_id: str, node_dir: Path, run_dir: Path, skip_short_first_prompt: bool = False) -> Path:
+    resolved = build_resolved_config(base_recipe, recipe, roots, manifest, node_id, node_dir, run_dir,
+                                     skip_short_first_prompt)
     target = Path(node_dir) / "train_config.yaml"
     fs.mkdir(target.parent)
     fs.write_text(target, yaml.safe_dump(resolved, sort_keys=True))
