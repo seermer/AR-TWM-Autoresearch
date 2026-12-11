@@ -1,12 +1,8 @@
-import json
-
-import numpy as np
 import pytest
 from ar_kernel.archive.commits import BadClips, CommitStore, CommitError
 from ar_kernel.archive.db import open_db
 from ar_kernel.config import KernelConfig
 from ar_kernel.data.ingest import Candidate, Ingestor
-from ar_kernel.data.probe import probe_video
 from conftest import DERIVED, NAMED, staged_clip
 
 CFG = KernelConfig.load()
@@ -68,106 +64,33 @@ def test_materialize_builds_hardlinked_standard_roots(store):
     assert (root / "poses" / f"{ids[0]}.npz").exists()
     assert (root / "videos" / f"{ids[0]}.mp4").stat().st_nlink >= 2  # hardlink, not a copy
 
-def test_the_trained_view_pads_the_start_of_a_clip_whose_first_turn_is_too_short_and_reuses_the_pad(store):
-    cs, ids, tmp_path = store
-    ing = Ingestor(CFG, tmp_path, cs.conn)
-    turns = [{"start_s": 0.0, "perspective": "first_person"},
-             {"start_s": 1.0, "event": "A fox runs in.", "perspective": "first_person"}]
-    video, annotation, pose = staged_clip(tmp_path / "staging" / "short", 4.0, turns=turns)
-    [result] = ing.ingest([Candidate(video=video, annotation=annotation, pose=pose, derived_from=DERIVED, named=NAMED)],
-                          node_id="n1", attempt=1)
-    assert result.accepted, result.reasons
-    short = result.clip_id
-    commit = _commit(cs, _cam([ids[0], short]), "v", node_id="n1")
-    stored = cs.materialize(commit, tmp_path / "view")["cam"]
-    assert (stored / "videos" / f"{short}.mp4").samefile(cs.blobs.path(cs.clips.get(short)["video_digest"], "video"))
-    root = cs.materialize(commit, tmp_path / "trained_view", trained=True)["cam"]
-    pad = 41                                    # 30 fps frames until turn 2 starts at frame 57 of 24 fps
-    assert probe_video(root / "videos" / f"{short}.mp4").frames == 120 + pad
-    with np.load(root / "poses" / f"{short}.npz") as poses:
-        assert len(poses["cam_c2w"]) == 120 + pad and np.array_equal(poses["cam_c2w"][0], poses["cam_c2w"][pad])
-    segments = json.loads((root / "captions" / f"{short}.json").read_text())["segments"]
-    assert round(segments[1]["time_range_s"][0] * 24) == 57
-    assert probe_video(cs.blobs.path(cs.clips.get(short)["video_digest"], "video")).frames == 120     # the pool's copy
-    assert (root / "videos" / f"{ids[0]}.mp4").samefile(cs.blobs.path(cs.clips.get(ids[0])["video_digest"], "video"))
-    again = cs.materialize(_commit(cs, _cam([short]), "w", node_id="n1"), tmp_path / "trained2", trained=True)["cam"]
-    assert (again / "videos" / f"{short}.mp4").samefile(root / "videos" / f"{short}.mp4")      # built once
-
-
-def test_without_padding_training_reads_the_clip_as_stored_and_skips_its_short_first_turn(store):
-    """train.pad_short_first_turn false: the trained view holds the stored clip, the training config asks
-    WorldModel to skip a too-short first turn, and WorldModel's checker accepts the clip under it."""
-    import dataclasses
+def test_training_reads_the_view_as_stored_and_skips_a_too_short_first_turn(store):
+    """A clip whose first turn is too short: the node's view holds it as stored, the training config asks
+    WorldModel to skip that turn, and WorldModel's checker accepts the view under that config."""
     import yaml
-    from ar_kernel.archive.commits import trained_view
     from ar_kernel.data.checker import check_clip
     from ar_kernel.train.gate import resolve_config
     cs, ids, tmp_path = store
     short = _short_clip(cs, tmp_path)
     commit = _commit(cs, _cam([ids[0], short]), "v", node_id="n1")
-    raw = {**CFG.raw, "train": {**CFG.raw["train"], "pad_short_first_turn": False}}
-    cfg = dataclasses.replace(CFG, raw=raw)
     out = tmp_path / "nodes" / "n1" / "attempts" / "improve_recipe-1"
-    resolved = resolve_config(cfg, cs, tmp_path, {}, commit, "n1", out)
-    root = trained_view(tmp_path, out) / "cam"
+    resolved = resolve_config(CFG, cs, tmp_path, {}, commit, "n1", out)
+    root = out / "view" / "cam"
+    assert yaml.safe_load(resolved.read_text())["data"]["datasets"]["cam"]["root"] == str(root)
     assert (root / "videos" / f"{short}.mp4").samefile(cs.blobs.path(cs.clips.get(short)["video_digest"], "video"))
     assert yaml.safe_load(resolved.read_text())["data"]["skip_short_first_prompt"] is True
-    assert check_clip(cfg, root, resolved)["ok"]
-    padded = resolve_config(CFG, cs, tmp_path, {}, commit, "n1", out)
-    assert "skip_short_first_prompt" not in yaml.safe_load(padded.read_text())["data"]
-    assert probe_video(root / "videos" / f"{short}.mp4").frames == 120 + 41
+    assert check_clip(CFG, root, resolved)["ok"]
 
 
-def _short_clip(cs, tmp_path, name="short", intrinsics_per_frame=False):
+def _short_clip(cs, tmp_path, name="short"):
     ing = Ingestor(CFG, tmp_path, cs.conn)
     turns = [{"start_s": 0.0, "perspective": "first_person"},
-             {"start_s": 1.0, "event": "A fox runs in.", "perspective": "first_person"}]
+             {"start_s": 1.5, "event": "A fox runs in.", "perspective": "first_person"}]
     video, annotation, pose = staged_clip(tmp_path / "staging" / name, 4.0, turns=turns)
-    if intrinsics_per_frame:
-        with np.load(pose) as arrays:
-            c2w, k = arrays["cam_c2w"], arrays["intrinsics"]
-        np.savez(pose, cam_c2w=c2w, intrinsics=np.repeat(k[None], len(c2w), axis=0))
     [result] = ing.ingest([Candidate(video=video, annotation=annotation, pose=pose, derived_from=DERIVED, named=NAMED)],
                           node_id="n1", attempt=1)
     assert result.accepted, result.reasons
     return result.clip_id
-
-
-def test_the_trained_view_pads_per_frame_intrinsics_with_the_first_frames(store):
-    cs, _, tmp_path = store
-    short = _short_clip(cs, tmp_path, intrinsics_per_frame=True)
-    root = cs.materialize(_commit(cs, _cam([short]), "v", node_id="n1"), tmp_path / "trained", trained=True)["cam"]
-    with np.load(root / "poses" / f"{short}.npz") as poses:
-        k = poses["intrinsics"]
-    assert k.shape == (120 + 41, 3, 3) and np.array_equal(k[0], k[41])
-
-
-def test_a_failed_pad_leaves_no_partial_folder(store, monkeypatch):
-    cs, _, tmp_path = store
-    short = _short_clip(cs, tmp_path)
-    commit = _commit(cs, _cam([short]), "v", node_id="n1")
-    def broken(video, pose, annotation, fps, out):
-        out.mkdir(parents=True)
-        (out / "video.mp4").write_bytes(b"partial")
-        raise OSError("ffmpeg died")
-    monkeypatch.setattr("ar_kernel.archive.commits.pad_start", broken)
-    with pytest.raises(OSError, match="ffmpeg died"):
-        cs.materialize(commit, tmp_path / "trained", trained=True)
-    assert not list((tmp_path / "cache" / "padded").iterdir())
-
-
-def test_a_pad_another_view_built_first_is_used(store, monkeypatch):
-    from ar_kernel.data import padding
-    cs, _, tmp_path = store
-    short = _short_clip(cs, tmp_path)
-    commit = _commit(cs, _cam([short]), "v", node_id="n1")
-    def racing(video, pose, annotation, fps, out):
-        padding.pad_start(video, pose, annotation, fps, out.parent / short)       # the other view wins
-        return padding.pad_start(video, pose, annotation, fps, out)
-    monkeypatch.setattr("ar_kernel.archive.commits.pad_start", racing)
-    root = cs.materialize(commit, tmp_path / "trained", trained=True)["cam"]
-    assert (root / "videos" / f"{short}.mp4").samefile(tmp_path / "cache" / "padded" / short / "video.mp4")
-    assert [p.name for p in (tmp_path / "cache" / "padded").iterdir()] == [short]
 
 
 def _cam(ids):

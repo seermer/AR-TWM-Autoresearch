@@ -29,6 +29,8 @@ data:
   # set has to be finite and enumerable for the disk cache to cover it.
   abstract_caption_prob: 0.0
   require_camera: true
+  # A clip whose first turn is too short for a training window trains on its later turns only.
+  skip_short_first_prompt: true
   camera_norm_mode: none
   camera_post_relic_scale: 1.0
   sekai_game_jsonl: null

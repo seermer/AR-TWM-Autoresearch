@@ -1,10 +1,7 @@
 from __future__ import annotations
-import json, math, os, re, shutil, sqlite3, time, uuid
+import json, math, os, re, shutil, sqlite3, time
 from pathlib import Path
 
-from .. import telemetry
-from ..data.annotation import start_pad
-from ..data.padding import pad_start
 from .clips import hidden
 from .db import transaction, write
 
@@ -14,12 +11,6 @@ BUILTIN_NAMES = {"sekai_real_hq", "spatialvid_hq", "sekai_game_walking", "sekai_
 NAME_RE = re.compile(r"^[a-z][a-z0-9_]{0,39}$")
 # Written into every view materialize() builds; the only directories it will replace.
 VIEW_MARKER = ".ar_view"
-
-def trained_view(run_dir: Path, out_dir: Path) -> Path:
-    """Where the view training reads is built, for the view of the commit as stored at `out_dir`/view: under the
-    run's cache, which no agent sees, since its clips may be padded."""
-    return Path(run_dir) / "cache" / "train_data" / Path(out_dir).relative_to(run_dir) / "view"
-
 
 class CommitError(ValueError):
     """The proposed data commit is invalid."""
@@ -159,10 +150,9 @@ class CommitStore:
     def manifest(self, commit_id: str) -> dict:
         return json.loads(self.get(commit_id)["manifest"])
 
-    def materialize(self, commit_id: str, dest: Path, *, trained: bool = False, pad: bool = True) -> dict[str, Path]:
-        """Atomically replace a marked view with exactly this commit's hardlinked clips: as stored, or, when
-        `trained`, as training reads them (with short first turns padded unless `pad` is false). Only marked
-        destinations may be removed; the blob store retains its own links."""
+    def materialize(self, commit_id: str, dest: Path) -> dict[str, Path]:
+        """Atomically replace a marked view with exactly this commit's hardlinked clips.
+        Only marked destinations may be removed; the blob store retains its own links."""
         dest = Path(dest)
         if dest.exists() and any(dest.iterdir()) and not (dest / VIEW_MARKER).is_file():
             raise CommitError(f"{dest} exists and is not a kernel-built view; refusing to replace it")
@@ -172,7 +162,7 @@ class CommitStore:
             shutil.rmtree(staging)
         staging.mkdir()
         (staging / VIEW_MARKER).write_text(commit_id + "\n")
-        roots = self._link_into(commit_id, staging, trained and pad)     # unpadded, training reads the clips as stored
+        roots = self._link_into(commit_id, staging)
         if dest.exists():
             retired = dest.with_name(f".{dest.name}.retired-{os.getpid()}")
             dest.rename(retired)
@@ -182,34 +172,7 @@ class CommitStore:
             staging.rename(dest)
         return {name: dest / root.name for name, root in roots.items()}
 
-    def _trained_files(self, clip: dict) -> dict[str, Path]:
-        """The clip's video, caption, and pose as training reads them: its blobs, or, when its first turn is too
-        short to train on, copies with the start padded, built once under cache/padded/<clip id>/."""
-        blobs = {kind: self.blobs.path(clip[f"{kind}_digest"], kind) for kind in ("video", "caption", "pose")}
-        annotation = json.loads(self.blobs.path(clip["annotation_digest"], "annotation").read_text(encoding="utf-8"))
-        frames = start_pad(annotation, clip["metadata"]["fps"])
-        if not frames:
-            return blobs
-        cached = self.blobs.root.parents[1] / "cache" / "padded" / clip["clip_id"]
-        if not cached.is_dir():
-            building = cached.with_name(f".{cached.name}.building-{uuid.uuid4().hex}")
-            try:
-                pad_start(blobs["video"], blobs["pose"], annotation, clip["metadata"]["fps"], building)
-            except BaseException:
-                shutil.rmtree(building, ignore_errors=True)
-                raise
-            try:
-                building.rename(cached)
-            except OSError as exc:
-                if not cached.is_dir():
-                    raise
-                telemetry.error(exc, "another view built the padded clip first")
-                shutil.rmtree(building)
-        telemetry.decision("view.pad", {"clip_id": clip["clip_id"], "fps": clip["metadata"]["fps"], "frames": frames},
-                           ["as stored", "pad the start"], "pad the start", f"the first turn needs {frames} more frames")
-        return {kind: cached / f"{kind}{Path(path).suffix}" for kind, path in blobs.items()}
-
-    def _link_into(self, commit_id: str, dest: Path, trained: bool) -> dict[str, Path]:
+    def _link_into(self, commit_id: str, dest: Path) -> dict[str, Path]:
         roots: dict[str, Path] = {}
         for name, entry in self.manifest(commit_id)["datasets"].items():
             if entry["weight"] <= 0 or not entry["clips"]:
@@ -219,10 +182,10 @@ class CommitStore:
                 (root / sub).mkdir(parents=True, exist_ok=True)
             for clip_id in entry["clips"]:
                 clip = self.clips.get(clip_id)
-                files = self._trained_files(clip) if trained else {
-                    kind: self.blobs.path(clip[f"{kind}_digest"], kind) for kind in ("video", "caption", "pose")}
-                for kind, sub, suffix in (("video", "videos", ".mp4"), ("caption", "captions", ".json"),
-                                          ("pose", "poses", ".npz")):
-                    os.link(files[kind], root / sub / f"{clip_id}{suffix}")
+                for source, target in (
+                        (self.blobs.path(clip["video_digest"], "video"), root / "videos" / f"{clip_id}.mp4"),
+                        (self.blobs.path(clip["caption_digest"], "caption"), root / "captions" / f"{clip_id}.json"),
+                        (self.blobs.path(clip["pose_digest"], "pose"), root / "poses" / f"{clip_id}.npz")):
+                    os.link(source, target)
             roots[name] = root
         return roots

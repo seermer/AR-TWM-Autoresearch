@@ -84,31 +84,10 @@ def turn_frames(annotation: dict, frames: int) -> list[tuple[int, int]]:
 
 
 def short_turns(annotation: dict, frames: int) -> list[str]:
-    """One message per turn too short to be trained on, in seconds."""
-    out = []
-    for n, (lo, hi) in enumerate(turn_frames(annotation, frames), start=1):
-        if hi - lo < (FIRST_TURN_FRAMES if n == 1 else LATER_TURN_FRAMES):
-            out.append(f"turn {n} lasts {max(hi - lo, 0) / FPS:.2f} s; " + (
-                f"the first turn must last at least {FIRST_TURN_S} s" if n == 1 else
-                f"every turn must last at least {LATER_TURN_S} s"))
-    return out
-
-
-def shifted(annotation: dict, seconds: float) -> dict:
-    """The annotation with every turn after the first starting `seconds` later."""
-    first, *later = annotation["turns"]
-    return {**annotation, "turns": [first, *({**t, "start_s": round(t["start_s"] + seconds, 6)} for t in later)]}
-
-
-def start_pad(annotation: dict, fps: float) -> int:
-    """How many copies of the first frame, at the clip's `fps`, its start needs for the first turn to be trained
-    on; 0 when the clip has one turn or its first turn is long enough."""
-    if len(annotation["turns"]) < 2:
-        return 0
-    pad = 0
-    while round(shifted(annotation, pad / fps)["turns"][1]["start_s"] * FPS) < FIRST_TURN_FRAMES:
-        pad += 1
-    return pad
+    """One message per turn shorter than any turn may be, in seconds. A first turn that is long enough for this
+    but too short for a training window is skipped in training."""
+    return [f"turn {n} lasts {max(hi - lo, 0) / FPS:.2f} s; every turn must last at least {LATER_TURN_S} s"
+            for n, (lo, hi) in enumerate(turn_frames(annotation, frames), start=1) if hi - lo < LATER_TURN_FRAMES]
 
 
 def caption_file(annotation: dict, duration_s: float) -> dict:

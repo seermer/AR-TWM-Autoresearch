@@ -268,11 +268,9 @@ def test_recipe_check_reports_gate_failures_without_leaving_a_view(env, monkeypa
         "the gate must have actually built and populated a view before the GPU-job steps ran"
     assert out["ok"] is False
     assert "check_dataset: monkeypatched finding" in out["failures"], out["failures"]
-    trained = tools.run_dir / "cache" / "train_data"
-    assert seen_roots and all(root.is_relative_to(trained) and filled for root, filled in seen_roots)
-    leftovers = list((caller.workspace_host.parent / "recipe_check").glob("*"))
-    assert leftovers == []
-    assert not list(trained.rglob("recipe_check/*"))           # the trained view of the check is gone too
+    scratch = caller.workspace_host.parent / "recipe_check"
+    assert seen_roots and all(root.is_relative_to(scratch) and filled for root, filled in seen_roots)
+    assert list(scratch.glob("*")) == []
     assert _gate_rows(tools, caller)[before:] == [(caller.phase, caller.attempt, 0)]
 
 

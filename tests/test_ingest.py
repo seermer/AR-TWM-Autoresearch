@@ -324,7 +324,10 @@ def test_a_malformed_annotation_is_rejected(tmp_path, annotation, message):
 @pytest.mark.parametrize("starts,reasons", [
     ([0.0, 2.5, 3.8], ["turn 2 lasts 1.29 s; every turn must last at least 1.4 s"]),
     ([0.0, 2.5, 7.0], ["turn 3 lasts 1.00 s; every turn must last at least 1.4 s"]),
-    ([0.0, 1.0, 2.3], ["turn 2 lasts 1.29 s; every turn must last at least 1.4 s"]),   # padding moves both
+    ([0.0, 1.0, 2.3], ["turn 1 lasts 1.00 s; every turn must last at least 1.4 s",
+                       "turn 2 lasts 1.29 s; every turn must last at least 1.4 s"]),
+    ([0.0, 1.0, 4.0], ["turn 1 lasts 1.00 s; every turn must last at least 1.4 s"]),
+    ([0.0, 0.5, 2.0], ["turn 1 lasts 0.50 s; every turn must last at least 1.4 s"]),
 ])
 def test_a_turn_too_short_to_train_is_rejected_in_seconds(tmp_path, starts, reasons):
     ing = _ingestor(tmp_path)
@@ -338,16 +341,16 @@ def _turns(second):
             {"start_s": 4.0, "perspective": FP}]
 
 
-@pytest.mark.parametrize("fps,second", [(24, 1.0), (30, 1.0), (24, 2.3)])
+@pytest.mark.parametrize("fps,second", [(24, 1.5), (30, 1.5), (24, 2.3)])
 def test_a_clip_whose_first_turn_is_too_short_to_train_on_is_stored_as_sent(tmp_path, fps, second):
-    """The training view pads such a clip's start; the pool keeps what the agent sent."""
+    """Training skips such a clip's first turn; the pool keeps what the agent sent."""
     ing = _ingestor(tmp_path)
     cand = _candidate(tmp_path, seconds=6.0, fps=fps, turns=_turns(second))
     sent = {key: getattr(cand, key).read_bytes() for key in ("video", "annotation", "pose")}
     [result] = ing.ingest([cand], node_id="n1", attempt=1)
     assert result.accepted, result.reasons
     clip = ing.clips.get(result.clip_id)
-    assert clip["metadata"]["frames"] == 6 * fps and "padded_s" not in clip["metadata"]
+    assert clip["metadata"]["frames"] == 6 * fps
     for key in sent:
         assert ing.blobs.path(clip[f"{key}_digest"], key).read_bytes() == sent[key]
     assert not list((tmp_path / "quarantine").iterdir())
@@ -355,46 +358,12 @@ def test_a_clip_whose_first_turn_is_too_short_to_train_on_is_stored_as_sent(tmp_
 
 def test_a_clip_rejected_while_its_first_turn_is_short_is_told_about_its_own_files(tmp_path):
     ing = _ingestor(tmp_path)
-    cand = _candidate(tmp_path, seconds=4.0, fps=30, turns=_turns(1.0)[:2])
+    cand = _candidate(tmp_path, seconds=4.0, fps=30, turns=_turns(1.5)[:2])
     write_poses(cand.pose, n_frames=100, width=960, height=544)     # the video has 120 frames
     [result] = ing.ingest([cand], node_id="n1", attempt=1)
     assert not result.accepted
     assert any("100" in r and "120" in r for r in result.reasons), result.reasons
     assert not any("first turn" in r or "frame 0" in r for r in result.reasons), result.reasons
-
-
-@pytest.mark.parametrize("broken", ["ffmpeg", "poses"])
-def test_padding_that_breaks_the_clip_is_the_kernels_fault_not_the_agents(tmp_path, monkeypatch, broken):
-    import subprocess
-    import numpy as np
-    from ar_kernel.data import padding
-    from ar_kernel.faults import KernelFault
-
-    def bad_pad(video, pose, annotation, fps, out):
-        if broken == "ffmpeg":
-            raise subprocess.CalledProcessError(1, ["ffmpeg"])
-        files = padding.pad_start(video, pose, annotation, fps, out)
-        with np.load(files["pose"]) as arrays:
-            np.savez(files["pose"], cam_c2w=arrays["cam_c2w"][:-5])
-        return files
-    monkeypatch.setattr("ar_kernel.data.ingest.pad_start", bad_pad)
-    ing = _ingestor(tmp_path)
-    cand = _candidate(tmp_path, seconds=6.0, fps=24, turns=_turns(1.0))
-    with pytest.raises(KernelFault, match="pad"):
-        ing.ingest([cand], node_id="n1", attempt=1)
-
-
-def test_both_checks_of_a_clip_whose_first_turn_is_short_are_recorded(tmp_path):
-    from ar_kernel import telemetry
-    from conftest import telemetry_payload, telemetry_records
-    telemetry.open(tmp_path)
-    telemetry.start("ar.run")
-    ing = _ingestor(tmp_path)
-    [result] = ing.ingest([_candidate(tmp_path, seconds=6.0, fps=24, turns=_turns(1.0))], node_id="n1", attempt=1)
-    assert result.accepted, result.reasons
-    [checker] = [telemetry_payload(tmp_path, d["inputs"]) for d in telemetry_records(tmp_path)
-                 if d["kind"] == "decision" and telemetry_payload(tmp_path, d["inputs"])["check"] == "clip checker"]
-    assert not checker["as_sent"]["ok"] and checker["report"]["ok"] and checker["start_pad_frames"] == 33
 
 
 def test_a_first_turn_event_with_a_long_enough_first_turn_is_accepted(tmp_path):

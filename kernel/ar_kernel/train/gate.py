@@ -5,7 +5,6 @@ from pathlib import Path
 import yaml
 
 from ..archive.clips import hidden
-from ..archive.commits import trained_view
 from ..config import KernelConfig, run_config_path
 from ..subproc import output_tail, run_in_env
 from .recipe import TUNABLE_KEYS, steps_per_epoch, validate_recipe_values, write_resolved_config
@@ -26,12 +25,9 @@ def findings(label: str, proc) -> list[str]:
 def resolve_config(cfg: KernelConfig, commits, run_dir: Path, recipe: dict, data_commit: str, node_id: str,
                    out_dir: Path) -> Path:
     """The training config of `recipe` over the run's base recipe, on the data commit's view in `out_dir`."""
-    commits.materialize(data_commit, Path(out_dir) / "view")                        # the commit, as agents read it
-    pad = bool(cfg.get("train.pad_short_first_turn", True))     # absent from the frozen config of older runs
-    roots = commits.materialize(data_commit, trained_view(run_dir, out_dir), trained=True, pad=pad)
+    roots = commits.materialize(data_commit, Path(out_dir) / "view")
     return write_resolved_config(run_config_path(cfg, run_dir, "base_recipe.yaml"), recipe, roots,
-                                 commits.manifest(data_commit), node_id, Path(out_dir), Path(run_dir),
-                                 skip_short_first_prompt=not pad)
+                                 commits.manifest(data_commit), node_id, Path(out_dir), Path(run_dir))
 
 
 class Gate:

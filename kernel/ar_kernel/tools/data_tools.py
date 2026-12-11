@@ -16,7 +16,7 @@ from .. import fs, telemetry
 from ..archive.activity import add_activity
 from ..archive.blobs import KINDS, BlobStore
 from ..archive.clips import ClipStore, hidden
-from ..archive.commits import BadClips, CommitError, CommitStore, limit_text, trained_view
+from ..archive.commits import BadClips, CommitError, CommitStore, limit_text
 from ..archive.db import open_db
 from ..archive.nodes import NodeStore
 from ..data.annotation import DERIVED_KINDS
@@ -232,7 +232,6 @@ class DataTools:
                     self.gpu_lock.release()
         finally:
             fs.rmtree(scratch, ignore_errors="a check's scratch folder")
-            fs.rmtree(trained_view(self.run_dir, scratch).parent, ignore_errors="a check's scratch folder")
         telemetry.decision("recipe.gate", {"recipe": recipe, "data_commit": data_commit, "parent_commit": parent_commit},
                            ["pass", "refuse"], "refuse" if failures else "pass", "\n".join(failures) or "no findings")
         add_activity(self.run_dir, node=caller.node, phase=caller.phase, attempt=caller.attempt, kind="gate",

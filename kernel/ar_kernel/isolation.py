@@ -10,7 +10,6 @@ from pathlib import Path
 
 from . import fs
 from .archive.activity import calls
-from .archive.commits import trained_view
 
 RUN_WORDS = 8               # this many consecutive words shared with an evaluation prompt is a copy
 SCRUBBED = "render"         # what a blocked name becomes in the kernel's own output, where it only occurs
@@ -97,20 +96,14 @@ def scrub(value, names: list[str], roots=()):
 
 def scrub_train_files(node_dir: Path, names: list[str], roots) -> None:
     """Scrub, in place, the training config and logs of a finished node: the trainer wrote this
-    machine's folders into them, and later agents read them under /nodes. The view training read is named as
-    the attempt's view of the commit as stored."""
-    run_dir = Path(node_dir).parents[1]
+    machine's folders into them, and later agents read them under /nodes."""
     for attempt in (Path(node_dir) / "attempts").glob("improve_recipe-*"):
-        trained = trained_view(run_dir, attempt)
         for path in (attempt / "train_config.yaml", attempt / "train" / "train.log",
                      *(attempt / "train" / "logs").rglob("*.log")):
             if not path.is_file() or path.is_symlink():
                 continue
             text = path.read_text(encoding="utf-8", errors="surrogateescape")
-            shown = text
-            for name in {str(trained), str(trained.resolve())}:
-                shown = shown.replace(name, str(attempt / "view"))
-            clean = scrub(shown, names, roots)
+            clean = scrub(text, names, roots)
             if clean != text:
                 fs.write_text(path, clean, atomic=True, errors="surrogateescape")
 

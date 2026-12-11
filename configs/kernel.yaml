@@ -52,7 +52,6 @@ isolation:                       # keeps the evaluation set out of agents' reach
 train:
   base_recipe: configs/base_recipe.yaml   # the WorldModel training config every node's recipe edits
   lora_allowlist: [[16, 16], [32, 32], [64, 64]]
-  pad_short_first_turn: true      # false (experiments): no pad; training skips a too-short first turn, ingest still checks as padded
 eval:
   data: ../WBench/data           # the scored benchmark: cases/, images/, masks/
   cases: configs/proxy_cases.txt

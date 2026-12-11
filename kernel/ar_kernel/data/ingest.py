@@ -3,7 +3,6 @@ import dataclasses, hashlib, json, os, stat, subprocess, uuid
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Callable
 
 import numpy as np
 
@@ -12,13 +11,12 @@ from ..archive.activity import add_activity
 from ..archive.blobs import BlobStore
 from ..archive.clips import ClipStore
 from ..config import KernelConfig, run_config_path
-from ..faults import KernelFault, disk_fault
+from ..faults import disk_fault
 from ..isolation import EXCLUDED_CLIP, copies_held_out, host_roots, scrub
 from ..process_digest import _shape
 from . import annotation as ann
 from .checker import CheckerError, check_clip
 from .leakage import LeakageChecker
-from .padding import pad_start
 from .probe import probe_video
 
 SIZE = (960, 544)       # the only frame size ingest takes
@@ -221,55 +219,38 @@ class Ingestor:
         held["caption"] = held["video"].with_name("caption.json")
         fs.write_text(held["caption"], json.dumps(caption_json, indent=1))
 
-        def checked(files: dict[str, Path]) -> tuple[dict, Callable[[str], str]]:
-            """WorldModel's report on the clip in `files`, and how to name its files in a message."""
-            probe_root = self.run_dir / "tmp" / f"probe_{uuid.uuid4().hex}"     # parallel ingests never share it
-            for sub, key, name in (("videos", "video", "c.mp4"), ("captions", "caption", "c.json"), ("poses", "pose", "c.npz")):
-                fs.mkdir(probe_root / sub)
-                fs.copy(files[key], probe_root / sub / name)
-            try:
-                report = check_clip(self.cfg, probe_root, self.base_recipe)
-            finally:
-                fs.rmtree(probe_root, ignore_errors="the checker's scratch copy")
+        probe_root = self.run_dir / "tmp" / f"probe_{uuid.uuid4().hex}"     # parallel ingests never share it
+        for sub, key, name in (("videos", "video", "c.mp4"), ("captions", "caption", "c.json"), ("poses", "pose", "c.npz")):
+            fs.mkdir(probe_root / sub)
+            fs.copy(held[key], probe_root / sub / name)
+        try:
+            report = check_clip(self.cfg, probe_root, self.base_recipe)
+        finally:
+            fs.rmtree(probe_root, ignore_errors="the checker's scratch copy")
 
-            def named(text: str) -> str:
-                """The checker's message about the candidate's files, without the kernel's own paths."""
-                for kind, name in (("videos/c.mp4", "the video"), ("captions/c.json", "the annotation"),
-                                   ("poses/c.npz", "the pose file")):
-                    text = text.replace(str(probe_root / kind), name)
-                return text.replace(str(probe_root), "the clip")
-            return report, named
+        def named(text: str) -> str:
+            """The checker's message about the candidate's files, without the kernel's own paths."""
+            for kind, name in (("videos/c.mp4", "the video"), ("captions/c.json", "the annotation"),
+                               ("poses/c.npz", "the pose file")):
+                text = text.replace(str(probe_root / kind), name)
+            return text.replace(str(probe_root), "the clip")
 
-        # The training view pads the start of a clip whose first turn is too short (data.padding): such a clip
-        # is checked as sent, then, when only its turns' lengths fail, as the view will hold it.
-        pad = ann.start_pad(annotation, info.fps) if info.fps else 0     # no frame rate: the checker rejects it
-        trained = ann.shifted(annotation, pad / info.fps) if pad else annotation
-        trained_frames = int((info.frames + pad) / (info.fps / ann.FPS)) if info.fps else 0
-        sent, named = checked(held)
-        report = sent
-        if pad and not sent["ok"] and all("to be trained on" in e for e in sent["errors"]):
-            # The clip as the view will hold it: it differs only in its first turn, so any other failure is the
-            # padding's, not the agent's.
-            try:
-                report, _ = checked(pad_start(held["video"], pose, annotation, info.fps, held["video"].parent / "padded"))
-            except (subprocess.SubprocessError, OSError, ValueError, CheckerError) as exc:
-                raise KernelFault(f"padding a candidate's start failed: {type(exc).__name__}: {exc}") from exc
-            if not report["ok"] and (any("to be trained on" not in e for e in report["errors"])
-                                     or not ann.short_turns(trained, trained_frames)):
-                raise KernelFault(f"the clip checker refuses a candidate padded at its start: {report['errors']}")
-        if not self._passes("clip checker", {"as_sent": sent, "report": report, "start_pad_frames": pad},
-                            [] if report["ok"] else report["errors"]):
-            frames = int(info.frames / (info.fps / ann.FPS)) if info.fps else 0     # the loader's 24 fps count
+        frames = int(info.frames / (info.fps / ann.FPS)) if info.fps else 0     # the loader's 24 fps count
+        if not self._passes("clip checker", {"report": report}, [] if report["ok"] else report["errors"]):
             reasons = set()
             for error in report["errors"]:
                 if "shorter than one training window" in error:
                     reasons.add(f"the video lasts {frames / ann.FPS:.2f} s at {ann.FPS} fps ({info.frames} frames at "
                                 f"{info.fps:.2f} fps); a clip must last at least {ann.FIRST_TURN_S} s")
-                elif "to be trained on" in error:       # with a pad, the first turn's own failure is the view's to fix
-                    reasons.update(ann.short_turns(trained, trained_frames) or ([] if pad else [named(error)]))
+                elif "to be trained on" in error and ann.short_turns(annotation, frames):
+                    reasons.update(ann.short_turns(annotation, frames))
                 else:
                     reasons.add(named(error))
-            return self._reject(node_id, attempt, sorted(reasons) or [named(e) for e in report["errors"]])
+            return self._reject(node_id, attempt, sorted(reasons))
+        # The checker lets a first turn too short to train on pass; agents are told every turn lasts 1.4 s.
+        short = ann.short_turns(annotation, frames)
+        if not self._passes("turn lengths", {"frames": frames}, short):
+            return self._reject(node_id, attempt, short)
 
         texts = [caption_json["caption"], *[s["prompt"] for s in caption_json["segments"]]]
         verdict = self.leakage.check(video)
