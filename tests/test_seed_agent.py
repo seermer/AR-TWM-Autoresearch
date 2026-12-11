@@ -144,9 +144,9 @@ def test_the_data_roles_see_the_earlier_phases_and_only_the_planner_how_this_one
     planner = recipe_planner_context(_recipe_ctx(), "/s")
     assert "or build on it. With `train` true" in planner
     for build in (recipe_planner_context, data_engineer_context, recipe_reviewer_context, researcher_context):
-        assert ("- A data commit can add at most 100 new clips. A later phase can include a commit earlier phases "
-                "submitted and add up to 100 more new clips, and this can repeat for multiple phases within this "
-                "node.") in build(_recipe_ctx(new_clips_per_commit=100), "/s")
+        assert ("- A data commit can hold any clips of kept data commits, from this node or any other, and at "
+                "most 100 clips that no kept commit holds yet. Each later phase of this node can add up to 100 more "
+                "this way.") in build(_recipe_ctx(new_clips_per_commit=100), "/s")
     assert "## Earlier improve_recipe phases" not in planner
     assert "kept with /workspace" in researcher_context(_recipe_ctx(), "/s")
 

@@ -256,9 +256,9 @@ def _node_and_recipe(ctx, scratch: str, kept: bool = False, more: tuple = ()) ->
             f"- Training GPUs: {ctx.n_gpus}",
             f"- Parent data commit: {ctx.parent_data_commit or 'none (the parent is the root)'}",
             _pool(ctx),
-            f"- A data commit can add at most {ctx.new_clips_per_commit} new clips. A later phase can include a commit "
-            f"earlier phases submitted and add up to {ctx.new_clips_per_commit} more new clips, and this can repeat "
-            "for multiple phases within this node.", *more]),
+            f"- A data commit can hold any clips of kept data commits, from this node or any other, and at most "
+            f"{ctx.new_clips_per_commit} clips that no kept commit holds yet. Each later phase of this node can add up "
+            f"to {ctx.new_clips_per_commit} more this way.", *more]),
         earlier_section(ctx.earlier_phases),
         skill_section(ctx.target_skill),
         folders_section(ctx.folders, scratch, kept),
