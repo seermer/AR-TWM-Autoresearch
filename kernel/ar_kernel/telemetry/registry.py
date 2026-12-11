@@ -104,6 +104,7 @@ ALERTS = {
     "loop.phase_retry": ("loop", "a phase failed once and runs again"),
     "loop.phase_failed": ("loop", "a phase failed twice, neither time by the node's fault: the run stops"),
     "loop.node_faults": ("loop", "two nodes in a row ended by a fault: the run stops"),
+    "loop.invalid_code": ("loop", "two nodes in a row ended invalid_code under linear selection: the run stops"),
     "loop.node_failed": ("loop", "a node ended without a score"),
     "loop.root_failed": ("loop", "the root could not be evaluated: the run stops"),
     "loop.node_resumed": ("loop", "a resumed run starts a node again at a phase"),

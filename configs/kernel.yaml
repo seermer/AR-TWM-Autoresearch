@@ -29,7 +29,9 @@ alerts:
   stall_min: 30
   gateway_error_rate: 0.2
   gateway_error_window_min: 5
-selection:                       # continuous softmax parent selection
+selection:                       # how a new node's parent is chosen
+  method: linear                 # linear: the last scored node; tree: a continuous softmax draw over all scored
+                                 #   nodes, which the keys below tune
   decay: 0.5                     # weight per generation below a node: child 1x decay, grandchild decay^2 ...
   prior_weight: 1.0               # the node's own score as one virtual child: pulls the subtree mean toward it
   subtree_share: 0.3              # value = (1 - share) * own score + share * subtree mean

@@ -25,12 +25,10 @@ def run_status(run_dir: Path) -> dict:
         budget.load(conn)
     finally:
         conn.close()
-    try:      # the probabilities the NEXT draw would use, computed live from the current tree
-        probs = {c["node_id"]: c["P"] for c in candidates(nodes, cfg)}
-    except ValueError:                                         # no scored node yet
-        probs = {}
     state_file = control.dir / "state.json"
     scored = [n for n in nodes if n["status"] == "scored" and n["score"] is not None]
+    # the probabilities the NEXT draw would use, computed live from the current tree
+    probs = {c["node_id"]: c["P"] for c in candidates(nodes, cfg)} if scored else {}
     best = max(scored, key=lambda n: n["score"], default=None)
     meta_path = run_dir / "config" / "run.json"
     judge = json.loads(meta_path.read_text()).get("judge") if meta_path.exists() else None

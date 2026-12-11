@@ -40,8 +40,6 @@ PERMANENT = {
         'the process ended between the listing and the read: not in the sample',
     'monitor.py::tree_mark: except OSError':
         'the file went between the listing and the stat: not counted',
-    'status.py::run_status: except ValueError':
-        'no scored node yet: no probabilities; `ar status` records nothing',
     'subproc.py::_shown: except UnicodeDecodeError':
         'not text: recorded by its size',
     'subproc.py::kill_group: except (ProcessLookupError, PermissionError)':

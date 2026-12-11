@@ -11,6 +11,7 @@ from .loop import NATURAL_END, Loop
 from .run import (PreflightError, RunNotFound, attach_run, bootstrap_run, check_new_run, check_resume,
                   code_changes, existing_run_dir, record_envs, rescore_node)
 from .run_kit import build_run_kit
+from .selection import selection_method
 from .status import format_status, run_status
 from .subproc import cache_env, proc_running, proc_start_time, terminate
 from .telemetry import capture, tree
@@ -215,6 +216,7 @@ def _run(cfg, args) -> int:
     except PreflightError as exc:
         return _refuse(str(exc))
     run_cfg = KernelConfig.for_run(run_dir) if args.resume else cfg    # a new run freezes the live config
+    selection_method(run_cfg)                           # an invalid one raises before the run starts
     gpus = choose_gpus(run_cfg, os.environ)
     check_tools_fit(run_cfg, gpus)
     changed = code_changes(cfg, json.loads((run_dir / "config" / "run.json").read_text())["versions"]) \

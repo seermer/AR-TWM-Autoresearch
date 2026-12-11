@@ -26,7 +26,7 @@ from .process_digest import attempt_process
 from .isolation import audit, host_roots, scrub_train_files
 from .eval.score import weighted_score
 from .run import key_of, record_root_counts, root_key_fields, score_node
-from .selection import select_parent, selection_seed, update_values
+from .selection import select_parent, selection_method, selection_seed, update_values
 from .train.gate import resolve_config
 from .train.recipe import lora_of
 from .tools.hf_tools import clear_hf_tmp
@@ -118,6 +118,7 @@ class Loop:
         self.graceful = threading.Event()
         self.state_path = Path(ctx.run_dir) / "control" / "state.json"
         self._node_faults = 0                   # nodes in a row ended by a NodeFault
+        self._invalid_code = 0                  # nodes in a row ended invalid_code
         self.env = kit.env
 
     # -- bookkeeping -------------------------------------------------------------------------
@@ -153,6 +154,16 @@ class Loop:
         if why:
             telemetry.alert("loop.budget", "error", why)
             raise StopRun(why)
+
+    def _check_invalid_code(self) -> None:
+        """Linear selection takes the same parent again after an invalid_code node."""
+        if self._invalid_code < 2 or selection_method(self.cfg) != "linear":
+            return
+        last = self.nodes.all()[-1]
+        why = (f"two nodes in a row ended invalid_code from the parent {last['parent_id']}, the last: {last['error']}; "
+               "check whether the parent's edit_self is broken, then resume")
+        telemetry.alert("loop.invalid_code", "error", why)
+        raise StopRun(why)
 
     def _node_dir(self, node: str) -> Path:
         return Path(self.ctx.run_dir) / "nodes" / node
@@ -265,6 +276,7 @@ class Loop:
                     sp.output = {"stop": NATURAL_END}
                     return NATURAL_END
                 self._check_budget()
+                self._check_invalid_code()
                 sp.output = {"node": self.cycle()}
 
     def ensure_root(self) -> None:
@@ -367,7 +379,9 @@ class Loop:
         """One node: a new one, or `resumed` from `phase` attempt `k`; its id."""
         child = self._next_id() if resumed is None else resumed["node_id"]
         with telemetry.span("node", {"node": child, "resumed": resumed is not None, "phase": phase, "attempt": k}) as sp:
-            sp.output = {"status": self._cycle(child, resumed, phase, k)}
+            status = self._cycle(child, resumed, phase, k)
+            sp.output = {"status": status}
+        self._invalid_code = self._invalid_code + 1 if status == "invalid_code" else 0
         return child
 
     def _cycle(self, child: str, resumed: dict | None, phase: str, k: int) -> str:

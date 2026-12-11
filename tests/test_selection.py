@@ -7,9 +7,12 @@ from ar_kernel.archive.nodes import NodeStore
 from ar_kernel.config import KernelConfig
 from ar_kernel.selection import candidates, select_parent, selection_seed, update_values
 
-CFG = KernelConfig(raw={"selection": {"decay": 0.5, "prior_weight": 1.0, "subtree_share": 0.3,
+CFG = KernelConfig(raw={"selection": {"method": "tree", "decay": 0.5, "prior_weight": 1.0, "subtree_share": 0.3,
                                       "size_scale": 4, "temperature": 2.0, "noise_floor": 4.4e-4,
                                       "epsilon": 0.2}}, repo_root=None)
+
+
+LINEAR = KernelConfig(raw={"selection": {"method": "linear"}}, repo_root=None)
 
 
 def node(nid, parent, status="scored", score=None):
@@ -137,3 +140,31 @@ def test_draw_frequencies_follow_the_recorded_probabilities(tmp_path):
 def test_all_scores_equal_gives_a_valid_distribution():
     ps = [r["P"] for r in candidates(chain([0.79] * 6), CFG)]
     assert math.isclose(sum(ps), 1.0) and min(ps) > 0
+
+
+def test_linear_takes_the_last_scored_node_even_when_it_scored_lower():
+    tree = [node("root", None, score=0.7), node("n1", "root", score=0.9), node("n2", "n1", score=0.6),
+            node("n3", "n2", status="invalid_code"), node("n4", "n2", status="running")]
+    assert {r["node_id"]: r["P"] for r in candidates(tree, LINEAR)} == {"root": 0.0, "n1": 0.0, "n2": 1.0}
+
+
+def test_linear_needs_a_scored_node():
+    with pytest.raises(ValueError, match="no scored node"):
+        candidates([node("root", None, status="running")], LINEAR)
+
+
+def test_linear_select_parent_ignores_the_seed_and_updates_values(tmp_path):
+    conn = open_db(tmp_path)
+    nodes = NodeStore(conn)
+    for nid, parent, score in (("root", None, 0.7), ("n1", "root", 0.8), ("n2", "n1", 0.6)):
+        nodes.create(nid, parent, 0)
+        nodes.record_score(nid, score, ["m"], {"m": score})
+    assert {select_parent(conn, LINEAR, "n3", seed) for seed in range(50)} == {"n2"}
+    update_values(conn, LINEAR)
+    assert nodes.get("n1")["subtree_value"] == 0.8
+
+
+@pytest.mark.parametrize("selection", [{}, {"method": "dgm"}])
+def test_a_missing_or_unknown_method_raises(selection):
+    with pytest.raises(ValueError, match="selection.method"):
+        candidates([node("root", None, score=0.7)], KernelConfig(raw={"selection": selection}, repo_root=None))

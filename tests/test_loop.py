@@ -66,9 +66,17 @@ def test_root_then_one_scored_child(make_loop):
     assert (run / "nodes" / "node0001" / "recipe.yaml").exists() and (run / "nodes" / "node0001" / "rationale.md").exists()
     assert (run / "nodes" / "node0001" / "summary.md").read_text() == "tested"
     assert json.loads((run / "nodes" / "node0001" / "eval" / "aggregates.json").read_text())["metrics"]["m"] == 0.9
-    assert nodes["root"]["subtree_value"] == pytest.approx(0.7 * 0.7 + 0.3 * (0.7 + 0.5 * 0.9) / 1.5)
+    assert nodes["root"]["subtree_value"] == 0.7
     passed = NodeStore(loop.ctx.conn).attempts("node0001", "improve_recipe")[-1]["detail"]
     assert passed["checkpoint"].startswith("nodes/node0001/")          # run-relative, never absolute
+
+
+def test_by_default_each_node_starts_from_the_last_scored_one(make_loop):
+    run, make = make_loop
+    loop = make(Script(run, score=[0.7, 0.9, 0.6, 0.8]), max_nodes=3)
+    assert loop.run() == "max_nodes reached"
+    assert [(n["node_id"], n["parent_id"], n["depth"]) for n in NodeStore(loop.ctx.conn).all()] == [
+        ("root", None, 0), ("node0001", "root", 1), ("node0002", "node0001", 2), ("node0003", "node0002", 3)]
 
 
 def test_the_first_child_runs_its_parents_code_without_edit_self(make_loop):
@@ -102,6 +110,61 @@ def test_edit_exhaustion_is_invalid_code(make_loop):
     loop.run()
     n2 = NodeStore(loop.ctx.conn).get("node0002")
     assert n2["status"] == "invalid_code" and "agent failed" in n2["error"]
+
+
+def _edits(script, loop, broken):
+    """edit_self fails for the nodes in `broken` and passes for the others."""
+    real = script.edit_self
+
+    def edit_self(*a, node, **k):
+        script.q["edit"] = [node not in broken]
+        return real(*a, node=node, **k)
+    loop.phases.edit_self = edit_self
+
+
+def test_linear_stops_after_two_invalid_code_nodes_in_a_row_and_resume_starts_the_count_again(make_loop):
+    run, make = make_loop
+    _recorded(run)
+    broken = {"node0002", "node0003", "node0004"}
+    script = Script(run)
+    loop = make(script, max_nodes=6)
+    _edits(script, loop, broken)
+    assert "two nodes in a row ended invalid_code from the parent node0001" in loop.run()
+    [(level, message)] = [(lv, m) for n, lv, m in _alerts(run) if n == "loop.invalid_code"]
+    assert level == "error" and "agent failed" in message
+    assert [n["status"] for n in NodeStore(loop.ctx.conn).all()] == ["scored", "scored", "invalid_code", "invalid_code"]
+    script = Script(run)
+    loop = make(script, max_nodes=6)
+    _edits(script, loop, broken)
+    assert loop.run() == "max_nodes reached"
+    assert {n["node_id"]: (n["parent_id"], n["status"]) for n in NodeStore(loop.ctx.conn).all()[4:]} == {
+        "node0004": ("node0001", "invalid_code"), "node0005": ("node0001", "scored"), "node0006": ("node0005", "scored")}
+
+
+def test_a_node_that_passes_edit_self_resets_the_invalid_code_count(make_loop):
+    run, make = make_loop
+    script = Script(run)
+    loop = make(script, max_nodes=5)
+    _edits(script, loop, {"node0002", "node0004"})
+    real = loop.phases.improve_recipe
+
+    def improve_recipe(*a, node, **k):
+        if node == "node0003":
+            script.q["recipe"] = [False]
+        return real(*a, node=node, **k)
+    loop.phases.improve_recipe = improve_recipe
+    assert loop.run() == "max_nodes reached"
+    assert [n["status"] for n in NodeStore(loop.ctx.conn).all()][2:5] == ["invalid_code", "invalid_recipe", "invalid_code"]
+
+
+def test_tree_goes_on_after_two_invalid_code_nodes_in_a_row(make_loop):
+    from ar_kernel.config import merged
+    run, make = make_loop
+    script = Script(run)
+    loop = make(script, max_nodes=4)
+    loop.cfg = KernelConfig(raw=merged(CFG.raw, {"selection": {"method": "tree"}}), repo_root=CFG.repo_root)
+    _edits(script, loop, {"node0002", "node0003", "node0004"})
+    assert loop.run() == "max_nodes reached"
 
 
 def test_a_failed_recipe_attempt_then_success(make_loop):

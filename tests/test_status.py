@@ -10,7 +10,7 @@ def test_status_is_plain_json(tmp_path):
     (tmp_path / "config").mkdir()
     (tmp_path / "config" / "kernel.yaml").write_text(
         "budget: {max_usd: 10, usd_per_mtok: {input: 1, cached_input: 0.1, output: 4}}\n"
-        "selection: {decay: 0.5, prior_weight: 1.0, subtree_share: 0.3, size_scale: 4, temperature: 2.0,"
+        "selection: {method: tree, decay: 0.5, prior_weight: 1.0, subtree_share: 0.3, size_scale: 4, temperature: 2.0,"
         " noise_floor: 4.4e-4, epsilon: 0.2}\n")
     conn = open_db(tmp_path)
     nodes = NodeStore(conn)
@@ -50,7 +50,7 @@ def test_status_writes_nothing_into_the_run(tmp_path):
     """Also with a non-empty -wal, as a killed loop leaves it."""
     (tmp_path / "config").mkdir()
     (tmp_path / "config" / "kernel.yaml").write_text(
-        "selection: {decay: 0.5, prior_weight: 1.0, subtree_share: 0.3, size_scale: 4, temperature: 2.0,"
+        "selection: {method: tree, decay: 0.5, prior_weight: 1.0, subtree_share: 0.3, size_scale: 4, temperature: 2.0,"
         " noise_floor: 4.4e-4, epsilon: 0.2}\n")
     conn = open_db(tmp_path)
     nodes = NodeStore(conn)
@@ -77,7 +77,7 @@ def test_status_lists_the_runs_alerts_and_open_spans(tmp_path):
     from ar_kernel import telemetry
     (tmp_path / "config").mkdir()
     (tmp_path / "config" / "kernel.yaml").write_text(
-        "selection: {decay: 0.5, prior_weight: 1.0, subtree_share: 0.3, size_scale: 4, temperature: 2.0,"
+        "selection: {method: tree, decay: 0.5, prior_weight: 1.0, subtree_share: 0.3, size_scale: 4, temperature: 2.0,"
         " noise_floor: 4.4e-4, epsilon: 0.2}\n")
     open_db(tmp_path).close()
     telemetry.open(tmp_path)
