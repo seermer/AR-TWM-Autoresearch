@@ -198,11 +198,9 @@ def test_the_server_takes_the_configured_tensor_parallel(tmp_path):
 
 
 def test_the_encoder_cache_fits_every_clip_the_video_budget_allows(tmp_path):
-    """vLLM's encoder cache is max(--max-num-batched-tokens, its own estimate of one video's tokens),
-    and its estimate (12288 for Qwen3.8's 25165824-pixel video budget) is exceeded by clips whose
-    sampled frame count is odd: a 1080p clip of 13 frames (~6.5 s at 2 fps) takes 14280 tokens, which vLLM rejects with HTTP 400."""
+    """One video takes at most 12288 tokens; vLLM rejects one larger than the encoder cache."""
     cmd = CaptionBackend(REAL, tmp_path, [0, 1, 2, 3], None, None).server_command(8000, tmp_path)
-    assert int(cmd[cmd.index("--max-num-batched-tokens") + 1]) >= 14280
+    assert int(cmd[cmd.index("--encoder-cache-size") + 1]) >= 12288
 
 
 def test_the_server_takes_the_configured_batch_limits(tmp_path):
@@ -214,7 +212,7 @@ def test_the_server_takes_the_configured_batch_limits(tmp_path):
 
 def test_the_server_runs_with_reasoning_and_a_data_parallel_encoder(tmp_path):
     cmd = CaptionBackend(REAL, tmp_path, [0, 1, 2, 3], None, None).server_command(8000, tmp_path)
-    assert cmd[cmd.index("--reasoning-parser") + 1] == "qwen3"
+    assert cmd[cmd.index("--reasoning-parser") + 1] == "qwen4"
     assert cmd[cmd.index("--mm-encoder-tp-mode") + 1] == "data"
     assert "--speculative-config" not in cmd                      # off by default
     assert "max_tokens" not in REAL.get("captioner")

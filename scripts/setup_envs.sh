@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Builds the project's conda envs into AutoResearcher/.envs/<name>.
-#   scripts/setup_envs.sh              # all eleven, in order, then the panel (optional: a failure only warns)
+#   scripts/setup_envs.sh              # all twelve, in order, then the panel (optional: a failure only warns)
 #   scripts/setup_envs.sh vllm alayaworld   # only these
 # Candidate generator backends, built only when named: gen-vllm-omni gen-sglang
 # gen-sglang compiles kernels on first use; launch it with `conda run -p .envs/gen-sglang` and
@@ -22,7 +22,7 @@ TMPDIR=/tmp/ar-$(id -un)-$(printf %s "$TMP_TARGET" | sha1sum | cut -c1-8)
 export CONDA_PKGS_DIRS=$PWD/.cache/conda/pkgs PIP_CACHE_DIR=$PWD/.cache/pip TMPDIR CONDA_REGISTER_ENVS=false
 ROOT=$PWD
 
-ALL="autoresearcher bwrap agent vllm alayaworld wbench-main wbench-vp gen-zimage gen-wan22 gen-ltx25 gen-lightx2v"
+ALL="autoresearcher bwrap agent vllm vllm-qwen4 alayaworld wbench-main wbench-vp gen-zimage gen-wan22 gen-ltx25 gen-lightx2v"
 run() { conda run --no-capture-output -p ".envs/$1" "${@:2}"; }
 git() { "$ROOT/.envs/autoresearcher/bin/git" "$@"; }   # the autoresearcher env's git, never the host's
 # `configs/kernel.yaml` pins the Wan2.2, LTX-2 and LightX2V revisions; read them with the autoresearcher env's yaml

@@ -123,13 +123,13 @@ def _envs(cfg: KernelConfig) -> list[Finding]:
     return out
 
 
-ENV_TOOLS = {"autoresearcher": ("ffprobe", "ffmpeg", "git"), "vllm": ("ffprobe", "ffmpeg"),
-             "agent": ("ffprobe", "ffmpeg", "git")}
+ENV_TOOLS = {"autoresearcher": ("ffprobe", "ffmpeg", "git"), "agent": ("ffprobe", "ffmpeg", "git")}
 
 
 def _tools(cfg: KernelConfig) -> list[Finding]:
     out = []
-    for e, tools in ENV_TOOLS.items():
+    captioner = cfg.get("captioner.env")
+    for e, tools in {**ENV_TOOLS, **({captioner: ("ffprobe", "ffmpeg")} if captioner else {})}.items():
         for t in tools:
             path = cfg.repo_root / ".envs" / e / "bin" / t
             out.append(Finding("ok", f"tool.{e}.{t}", str(path)) if os.access(path, os.X_OK)
@@ -242,6 +242,7 @@ GPU_PROBES = {
     ],
     "wbench-vp": [_XFORMERS, "import cupy; int(cupy.arange(4).sum())", "import vllm"],
     "vllm": ["import vllm, flashinfer"],
+    "vllm-qwen4": ["import vllm, flashinfer"],
     "gen-ltx25": ["import natten; q = torch.randn(1, 8, 8, 2, 32, device='cuda', dtype=torch.half); natten.na2d(q, q, q, 3)"],
     "gen-lightx2v": ["import flashinfer"],   # plus h3_attn_probe
     "gen-sglang": ["import sglang, flashinfer"],

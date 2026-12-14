@@ -9,9 +9,9 @@ Every step ends with a check; do not continue if it fails.
 |---|---|
 | OS | Linux x86_64 |
 | GPUs | 4 NVIDIA cards of one model, at least 24 GB each: RTX 4090, A100 or H100 (tested: RTX 4090), all idle. A run takes the first `gpus.num_gpus` idle cards (`configs/kernel.yaml`: 4, a multiple of 4). Or 8 H100 80 GB cards with `configs/h100.yaml` (every step below names it where it applies) |
-| Driver | `nvidia-smi` shows `CUDA Version: 13.0` or higher |
-| RAM | 128 GB minimum, 256 GB recommended; 8 x H100: 768 GB, and 128 GB of `/dev/shm` |
-| Disk | 850 GB free on one disk (downloads about 600 GB); 8 x H100: 1.5 TB (downloads about 900 GB) |
+| Driver | `nvidia-smi` shows `CUDA Version: 13.2` or higher |
+| RAM | 144 GB minimum, 256 GB recommended; 8 x H100: 768 GB, and 128 GB of `/dev/shm` |
+| Disk | 950 GB free on one disk (downloads about 690 GB); 8 x H100: 1.5 TB (downloads about 900 GB) |
 | Software | `conda` (Miniforge), `git`, unprivileged user namespaces allowed (agents run in bwrap sandboxes; `ffmpeg` and `bwrap` come with the envs), and `curl`, `wget`, `unzip`, `gcc` (the sandboxes use them from the host) |
 | Accounts | GitHub (SSH key), Hugging Face, an LLM API key (see step 3) |
 
@@ -45,13 +45,13 @@ Check: `ls ../WBench/third_party/mega-sam/base/setup.py` prints the path.
 
 ## 2. Create the environments
 
-Eleven conda environments, all created inside `AutoResearcher/.envs/`. Takes 30 to 60 minutes and about 62 GB.
+Twelve conda environments, all created inside `AutoResearcher/.envs/`. Takes 30 to 60 minutes and about 72 GB.
 
 ```bash
 scripts/setup_envs.sh
 ```
 
-Check: `ls .envs` lists `agent alayaworld autoresearcher bwrap gen-lightx2v gen-ltx25 gen-wan22 gen-zimage panel vllm wbench-main wbench-vp`.
+Check: `ls .envs` lists `agent alayaworld autoresearcher bwrap gen-lightx2v gen-ltx25 gen-wan22 gen-zimage panel vllm vllm-qwen4 wbench-main wbench-vp`.
 If it stops on an error, fix the cause and run it again: environments that already exist are skipped.
 To rebuild one, delete `.envs/<name>` and run `scripts/setup_envs.sh <name>`.
 Last, it builds the run panel (step 8): Node in `.envs/panel` and the web app in `panel/web/dist`. If that fails, it prints a warning and carries on; runs do not need the panel. `scripts/setup_envs.sh panel` retries it.
@@ -112,11 +112,11 @@ Check: `ls -l ../WorldModel/.env ../WBench/.env` both show `-> ../AutoResearcher
 
 Optional model context size: `agents.context_window_tokens` in `configs/kernel.yaml` is set to 1000000 tokens, and the agent compacts its conversation at `agents.compact_at` (0.6) of it. Lower it if your model's context window is smaller.
 
-## 4. Download weights and data (about 600 GB; 8 x H100: about 900 GB)
+## 4. Download weights and data (about 690 GB; 8 x H100: about 900 GB)
 
 The script downloads what the config needs: the AlayaWorld weights, WBench's data and metric weights,
 the tools' models (generators switched off in the config are skipped) and the captioner's model
-(Qwen3.8-27B-FP8; with `configs/h100.yaml`, Qwen3.8-Flash-Next in bf16, into `.cache/huggingface`).
+(Qwen4-35B-A3B in bf16; with `configs/h100.yaml`, Qwen3.8-Flash-Next in bf16, into `.cache/huggingface`).
 It can be re-run: what it finished is skipped, and an interrupted download resumes.
 
 ```bash

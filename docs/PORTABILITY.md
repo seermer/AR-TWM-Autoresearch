@@ -55,7 +55,7 @@ farm on a bigger disk, say) without touching any of the variable names above.
 outside the project): Unix socket paths (vLLM, DataLoader workers) are capped at 107 bytes.
 
 On a new machine, `AutoResearcher/.cache/` starts empty, so the captioner's model
-(`Qwen/Qwen3.8-27B-FP8`, ~29 GB; with `configs/h100.yaml`, `Qwen/Qwen3.8-Flash-Next` in bf16, ~360 GB)
+(`Qwen/Qwen4-35B-A3B` in bf16, ~114 GB; with `configs/h100.yaml`, `Qwen/Qwen3.8-Flash-Next` in bf16, ~360 GB)
 needs to be downloaded into `AutoResearcher/.cache/huggingface/hub/` (`scripts/download_weights.py`)
 before the captioner can start; the first captioner start after that also rebuilds the vLLM compile
 cache under `.cache/vllm` and is slower than subsequent ones.
@@ -63,10 +63,10 @@ cache under `.cache/vllm` and is slower than subsequent ones.
 ## Environments (all in `AutoResearcher/.envs/`)
 
 *(Rewritten 2026-09-28.)* Each conda env is a **prefix** env, `AutoResearcher/.envs/<name>` (gitignored):
-`autoresearcher`, `alayaworld`, `wbench-main`, `wbench-vp`, `vllm`, `gen-zimage`, `gen-wan22`,
+`autoresearcher`, `alayaworld`, `wbench-main`, `wbench-vp`, `vllm`, `vllm-qwen4`, `gen-zimage`, `gen-wan22`,
 `gen-ltx25`, `gen-lightx2v`, `panel`. Only the `conda` executable itself stays outside (a prerequisite, like `git`).
 
-**Building them: `scripts/setup_envs.sh [name ...]`** (all ten by default; the README has the walkthrough).
+**Building them: `scripts/setup_envs.sh [name ...]`** (all by default; the README has the walkthrough).
 Per env it reads two tracked files in `envs/`:
 
 - `<name>.yml`: the conda packages (python, libraries), `conda env create -p .envs/<name>`.
@@ -116,7 +116,7 @@ of Wan and LTX set `PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True` (the 24 GB
 
 1. **Create the conda environments in `.envs/`** with `scripts/setup_envs.sh` (see
    "Environments" above). Never use `base` or the system Python. `ar doctor` lists any env that is missing or lives outside `.envs/`.
-2. **System tools on PATH:** `conda`, `git`. An NVIDIA driver supporting CUDA 13.0; no CUDA toolkit. `ffmpeg` and `ffprobe` come with
+2. **System tools on PATH:** `conda`, `git`. An NVIDIA driver supporting CUDA 13.2; no CUDA toolkit. `ffmpeg` and `ffprobe` come with
    the `autoresearcher` and `agent` envs, `bwrap` with `.envs/bwrap`.
 3. **Weights are not in git.** `scripts/download_weights.py [--config ...]` downloads them; or copy:
    `WorldModel/weights/` (LTX-2.3 transformer, `alaya-world-ar`, VAE, Gemma),

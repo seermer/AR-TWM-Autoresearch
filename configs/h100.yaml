@@ -16,15 +16,23 @@ eval:
     runtime: {vae_decode_chunk_latents: 161, vae_decode_overlap_latents: 0}
   local_judge_workers: 32
 captioner:
+  env: vllm                      # vLLM 0.32.0
   min_total_gpu_gib: 560
   model: Qwen/Qwen3.8-Flash-Next  # bf16; its 51B n-gram embedding table sits in host RAM (vLLM's default on 80 GB cards)
   tensor_parallel: 8
   peak_rss_gib: 215              # host-memory budget in GiB, excluding reclaimable page cache
   gpu_memory_utilization: 0.9
   max_num_seqs: 256              # vLLM's recipe value; fewer can fail the hybrid-attention cache check at startup
-  max_num_batched_tokens: 32768  # as kernel.yaml: the same video processor as Qwen3.8-27B
+  # The encoder cache must cover a full sampled video, including odd frame counts.
+  max_num_batched_tokens: 32768
+  reasoning_parser: qwen3
+  reasoning_effort: low          # low / medium / xhigh
   extra_args: [--enable-expert-parallel, --moe-backend, triton, --enable-ep-weight-filter, --enable-prefix-caching,
                --kv-cache-dtype, fp8, --attention-config.indexer_kv_dtype, fp8]
+locate_events:
+  reasoning_effort: low
+batched_ask:
+  reasoning_effort: low
 annotate:
   workers: 8
 images:
