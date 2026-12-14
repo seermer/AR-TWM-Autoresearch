@@ -36,7 +36,7 @@ from ar_kernel.eval.lora import concat_eval_lora
 from ar_kernel.eval.render import build_render_config, render_proxy
 from ar_kernel.guards import choose_gpus
 from ar_kernel.run import bootstrap_run, check_new_run
-from ar_kernel.subproc import cache_env, free_port, host_memory_gib
+from ar_kernel.subproc import cache_env, free_port, host_memory_gib, raise_process_limit
 from ar_kernel.telemetry import capture
 from ar_kernel.tools import captioner, locate_events
 from ar_kernel.tools.annotate import AnnotateBackend
@@ -313,6 +313,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--steps", nargs="+", default=list(DEFAULT), choices=STEPS)
     args = ap.parse_args(argv)
     os.environ.update(cache_env())
+    raise_process_limit()
     cfg = KernelConfig.load(overlays=args.config)
     load_dotenv(cfg.repo_root / ".env", os.environ)
     pf = Preflight(cfg)

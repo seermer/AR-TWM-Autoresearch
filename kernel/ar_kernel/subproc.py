@@ -1,5 +1,5 @@
 from __future__ import annotations
-import hashlib, os, pwd, re, signal, socket, subprocess, tempfile, threading, time
+import hashlib, os, pwd, re, resource, signal, socket, subprocess, tempfile, threading, time
 from pathlib import Path
 
 import psutil
@@ -15,7 +15,8 @@ CACHE_VARS = {"HF_HOME": "huggingface", "XDG_CACHE_HOME": "", "TORCH_HOME": "tor
               "TRITON_CACHE_DIR": "triton", "TORCHINDUCTOR_CACHE_DIR": "torchinductor",
               "VLLM_CACHE_ROOT": "vllm", "CUDA_CACHE_PATH": "nv", "PIP_CACHE_DIR": "pip",
               "UV_CACHE_DIR": "uv", "VLLM_CONFIG_ROOT": "vllm-config", "FLASHINFER_WORKSPACE_BASE": "flashinfer",
-              "CUPY_CACHE_DIR": "cupy", "MPLCONFIGDIR": "matplotlib"}     # each defaults to the home folder or /tmp
+              "CUPY_CACHE_DIR": "cupy", "MPLCONFIGDIR": "matplotlib",
+              "TILELANG_CACHE_DIR": "tilelang"}     # each defaults to the home folder or /tmp
 
 
 def free_port() -> int:
@@ -56,6 +57,13 @@ def cache_env() -> dict[str, str]:
     env["TMPDIR"] = str(tmp_link())
     env["VLLM_NO_USAGE_STATS"] = "1"           # vLLM otherwise records and sends usage statistics
     return env
+
+
+def raise_process_limit() -> None:
+    """Raise the per-user process and thread limit to the hard limit: some clusters default to 512, and 8 GPU
+    workers need thousands."""
+    hard = resource.getrlimit(resource.RLIMIT_NPROC)[1]
+    resource.setrlimit(resource.RLIMIT_NPROC, (hard, hard))
 
 
 def project_env(name: str, root: Path | None = None) -> Path | None:

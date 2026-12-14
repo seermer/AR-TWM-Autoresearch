@@ -11,7 +11,7 @@ Every step ends with a check; do not continue if it fails.
 | GPUs | 4 NVIDIA cards of one model, at least 24 GB each: RTX 4090, A100 or H100 (tested: RTX 4090), all idle. A run takes the first `gpus.num_gpus` idle cards (`configs/kernel.yaml`: 4, a multiple of 4). Or 8 H100 80 GB cards with `configs/h100.yaml` (every step below names it where it applies) |
 | Driver | `nvidia-smi` shows `CUDA Version: 13.2` or higher |
 | RAM | 144 GB minimum, 256 GB recommended; 8 x H100: 768 GB, and 128 GB of `/dev/shm` |
-| Disk | 950 GB free on one disk (downloads about 690 GB); 8 x H100: 1.5 TB (downloads about 900 GB) |
+| Disk | 950 GB free on one disk (downloads about 690 GB); 8 x H100: 1.3 TB (downloads about 690 GB) |
 | Software | `conda` (Miniforge), `git`, unprivileged user namespaces allowed (agents run in bwrap sandboxes; `ffmpeg` and `bwrap` come with the envs), and `curl`, `wget`, `unzip`, `gcc` (the sandboxes use them from the host) |
 | Accounts | GitHub (SSH key), Hugging Face, an LLM API key (see step 3) |
 
@@ -21,7 +21,7 @@ Check:
 nvidia-smi
 conda --version && git --version && which curl wget unzip gcc
 unshare --user true && echo user namespaces ok
-ulimit -u                      # processes+threads per user: thousands needed; if low, ulimit -u "$(ulimit -Hu)" in the shell that runs ar
+ulimit -Hu                     # processes+threads per user: thousands needed; `ar` raises its own limit to this
 ssh -T git@github.com          # must say "Hi <your-user>!"
 df -h .
 ```
@@ -45,13 +45,13 @@ Check: `ls ../WBench/third_party/mega-sam/base/setup.py` prints the path.
 
 ## 2. Create the environments
 
-Twelve conda environments, all created inside `AutoResearcher/.envs/`. Takes 30 to 60 minutes and about 72 GB.
+Eleven conda environments, all created inside `AutoResearcher/.envs/`. Takes 30 to 60 minutes and about 73 GB.
 
 ```bash
 scripts/setup_envs.sh
 ```
 
-Check: `ls .envs` lists `agent alayaworld autoresearcher bwrap gen-lightx2v gen-ltx25 gen-wan22 gen-zimage panel vllm vllm-qwen4 wbench-main wbench-vp`.
+Check: `ls .envs` lists `agent alayaworld autoresearcher bwrap gen-lightx2v gen-ltx25 gen-wan22 gen-zimage panel vllm wbench-main wbench-vp`.
 If it stops on an error, fix the cause and run it again: environments that already exist are skipped.
 To rebuild one, delete `.envs/<name>` and run `scripts/setup_envs.sh <name>`.
 Last, it builds the run panel (step 8): Node in `.envs/panel` and the web app in `panel/web/dist`. If that fails, it prints a warning and carries on; runs do not need the panel. `scripts/setup_envs.sh panel` retries it.
@@ -112,11 +112,11 @@ Check: `ls -l ../WorldModel/.env ../WBench/.env` both show `-> ../AutoResearcher
 
 Optional model context size: `agents.context_window_tokens` in `configs/kernel.yaml` is set to 1000000 tokens, and the agent compacts its conversation at `agents.compact_at` (0.6) of it. Lower it if your model's context window is smaller.
 
-## 4. Download weights and data (about 690 GB; 8 x H100: about 900 GB)
+## 4. Download weights and data (about 690 GB)
 
 The script downloads what the config needs: the AlayaWorld weights, WBench's data and metric weights,
 the tools' models (generators switched off in the config are skipped) and the captioner's model
-(Qwen4-35B-A3B in bf16; with `configs/h100.yaml`, Qwen3.8-Flash-Next in bf16, into `.cache/huggingface`).
+(Qwen4-35B-A3B in bf16, into `.cache/huggingface`).
 It can be re-run: what it finished is skipped, and an interrupted download resumes.
 
 ```bash
@@ -193,7 +193,7 @@ nohup ar run --run-id $RUN --max-nodes 6 --git-remote $REMOTE \
 ```
 
 The run takes the first `gpus.num_gpus` cards (`configs/kernel.yaml`, 4) that have no memory in use, and refuses to start while `CUDA_VISIBLE_DEVICES` is set.
-On 8 x H100 add `--config configs/h100.yaml` (eight cards, the captioner and local judge on Qwen3.8-Flash-Next, the
+On 8 x H100 add `--config configs/h100.yaml` (eight cards, the captioner and local judge across all of them, the
 80 GB training recipe `configs/base_recipe_h100.yaml` and render settings); a skill config goes after it,
 e.g. `--config configs/h100.yaml configs/rain_start.yaml`. The files apply in that order.
 
@@ -315,7 +315,7 @@ Do not delete files under `runs/$RUN` by hand.
 | `loop.invalid_code` alert in `ar status`, and the run stopped | Under linear selection, two nodes in a row from the same parent failed to edit the agent's code; the alert names the parent and carries the last error. If the parent's own `edit_self` is broken, set `selection.method: tree` in `runs/$RUN/config/kernel.yaml` so another parent can be picked, then `--resume`. Otherwise just `--resume`. |
 | `enabled tools do not fit this machine` | A tool needs more GPU memory than the run's cards have, in total (`min_total_gpu_gib` in `configs/kernel.yaml`) or on each card (`min_gpu_gib`). Give the run more or larger GPUs, or switch that generator off before starting a new run. |
 | `permission denied (publickey)` for the git remote | `ssh-add` your key in the shell that runs `ar`; check with `ssh -T git@github.com`. It shows up as a `git.push_failed` warning in `ar status`. |
-| `Resource temporarily unavailable` from ffmpeg/decord, `pthread_create failed` from OpenBLAS, or a `KeyboardInterrupt` nobody sent | The per-user process limit is too low (`ulimit -u`, some clusters set 512): run `ulimit -u "$(ulimit -Hu)"` in that shell first. `scripts/sbatch_run.sh` does it. |
+| `Resource temporarily unavailable` from ffmpeg/decord, `pthread_create failed` from OpenBLAS, or a `KeyboardInterrupt` nobody sent | The per-user process limit is too low. `ar` and `scripts/preflight.py` raise it to the hard limit (`ulimit -Hu`), so that one is too low, or the command was started without them: run `ulimit -u "$(ulimit -Hu)"` in that shell first. |
 | `ar doctor` fails at `bwrap` | Run `scripts/setup_envs.sh bwrap`; if a sandbox does not start, an administrator must allow unprivileged user namespaces. |
 | Hugging Face `401` / `403` | Re-run `hf auth login` and accept the licences in step 3. |
 | `ar doctor` reports missing weights or a broken link | Re-run the download command for that folder (step 4). |

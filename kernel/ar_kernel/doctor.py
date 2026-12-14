@@ -123,6 +123,20 @@ def _envs(cfg: KernelConfig) -> list[Finding]:
     return out
 
 
+def _vllm_version(cfg: KernelConfig) -> list[Finding]:
+    """The captioner env's vLLM is the pinned one: setup_envs.sh skips an env that exists, however old."""
+    name = str(cfg.get("captioner.env") or "")
+    pins = cfg.repo_root / "envs" / f"{name}.pip.txt"
+    env = project_env(name, cfg.repo_root) if name else None
+    if env is None or not pins.is_file():
+        return []
+    pinned = re.search(r"^vllm==(\S+)", pins.read_text(), re.M).group(1)
+    if list(env.glob(f"lib/python*/site-packages/vllm-{pinned}.dist-info")):
+        return [Finding("ok", f"env.{name}.vllm", pinned)]
+    return [Finding("fail", f"env.{name}.vllm", f"not the pinned vLLM {pinned}; delete .envs/{name} and run "
+                                                f"scripts/setup_envs.sh {name}")]
+
+
 ENV_TOOLS = {"autoresearcher": ("ffprobe", "ffmpeg", "git"), "agent": ("ffprobe", "ffmpeg", "git")}
 
 
@@ -242,7 +256,6 @@ GPU_PROBES = {
     ],
     "wbench-vp": [_XFORMERS, "import cupy; int(cupy.arange(4).sum())", "import vllm"],
     "vllm": ["import vllm, flashinfer"],
-    "vllm-qwen4": ["import vllm, flashinfer"],
     "gen-ltx25": ["import natten; q = torch.randn(1, 8, 8, 2, 32, device='cuda', dtype=torch.half); natten.na2d(q, q, q, 3)"],
     "gen-lightx2v": ["import flashinfer"],   # plus h3_attn_probe
     "gen-sglang": ["import sglang, flashinfer"],
@@ -335,6 +348,7 @@ def run_checks(cfg: KernelConfig | None = None) -> list[Finding]:
     findings += _sandbox(cfg)
     findings += _fit(cfg)
     findings += _envs(cfg)
+    findings += _vllm_version(cfg)
     findings += _prefix_envs(cfg)
     findings += _dotenv(cfg)
     findings += _symlinks(cfg)

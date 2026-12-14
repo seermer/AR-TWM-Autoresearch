@@ -84,7 +84,7 @@ tools:
   job_wait_max_s: 3600
   failure_alert_after: 3          # a tool failing this many times in a row records an alert
 captioner:                       # caption_videos GPU job: a local vLLM server, never the paid agent model
-  env: vllm-qwen4                # conda env with a vLLM nightly (no release serves Qwen4 yet), lives in .envs/
+  env: vllm                      # conda env with a vLLM nightly (no release serves Qwen4 yet), lives in .envs/
   min_total_gpu_gib: 96          # aggregate GPU memory in GiB
   min_gpu_gib: 24
   model: Qwen/Qwen4-35B-A3B      # bf16; resolved by id through the HF cache (HF_HUB_OFFLINE=1: never downloads)

@@ -55,7 +55,7 @@ farm on a bigger disk, say) without touching any of the variable names above.
 outside the project): Unix socket paths (vLLM, DataLoader workers) are capped at 107 bytes.
 
 On a new machine, `AutoResearcher/.cache/` starts empty, so the captioner's model
-(`Qwen/Qwen4-35B-A3B` in bf16, ~114 GB; with `configs/h100.yaml`, `Qwen/Qwen3.8-Flash-Next` in bf16, ~360 GB)
+(`Qwen/Qwen4-35B-A3B` in bf16, ~114 GB)
 needs to be downloaded into `AutoResearcher/.cache/huggingface/hub/` (`scripts/download_weights.py`)
 before the captioner can start; the first captioner start after that also rebuilds the vLLM compile
 cache under `.cache/vllm` and is slower than subsequent ones.
@@ -63,7 +63,7 @@ cache under `.cache/vllm` and is slower than subsequent ones.
 ## Environments (all in `AutoResearcher/.envs/`)
 
 *(Rewritten 2026-09-28.)* Each conda env is a **prefix** env, `AutoResearcher/.envs/<name>` (gitignored):
-`autoresearcher`, `alayaworld`, `wbench-main`, `wbench-vp`, `vllm`, `vllm-qwen4`, `gen-zimage`, `gen-wan22`,
+`autoresearcher`, `alayaworld`, `wbench-main`, `wbench-vp`, `vllm`, `gen-zimage`, `gen-wan22`,
 `gen-ltx25`, `gen-lightx2v`, `panel`. Only the `conda` executable itself stays outside (a prerequisite, like `git`).
 
 **Building them: `scripts/setup_envs.sh [name ...]`** (all by default; the README has the walkthrough).

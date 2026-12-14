@@ -286,3 +286,18 @@ def test_gpu_checks_run_rollout_h3s_configured_attention(tmp_path, monkeypatch):
     monkeypatch.setattr(doctor, "_probe", probe)
     doctor.gpu_checks(cfg)
     assert any("ATTN_WEIGHT_REGISTER['flash_attn3']" in s for s in probed["gen-lightx2v"])
+
+
+def test_an_env_with_another_vllm_than_the_pinned_one_is_a_failure(tmp_path):
+    from ar_kernel import doctor
+    root = _tree(tmp_path)
+    cfg = KernelConfig(raw={"captioner": {"env": "vllm"}}, repo_root=root)
+    (root / "envs").mkdir()
+    (root / "envs" / "vllm.pip.txt").write_text("torch==2.14.0\nvllm==0.35.0rc1.dev912+g02b583b27\n")
+    site = root / ".envs" / "vllm" / "lib" / "python3.12" / "site-packages"
+    (root / ".envs" / "vllm" / "conda-meta").mkdir(parents=True)
+    (site / "vllm-0.32.0.dist-info").mkdir(parents=True)
+    [found] = doctor._vllm_version(cfg)
+    assert found.level == "fail" and "setup_envs.sh vllm" in found.detail
+    (site / "vllm-0.35.0rc1.dev912+g02b583b27.dist-info").mkdir()
+    assert [f.level for f in doctor._vllm_version(cfg)] == ["ok"]

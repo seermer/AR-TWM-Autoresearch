@@ -13,7 +13,7 @@ from .run import (PreflightError, RunNotFound, attach_run, bootstrap_run, check_
 from .run_kit import build_run_kit
 from .selection import selection_method
 from .status import format_status, run_status
-from .subproc import cache_env, proc_running, proc_start_time, terminate
+from .subproc import cache_env, proc_running, proc_start_time, raise_process_limit, terminate
 from .telemetry import capture, tree
 from .telemetry.trace import render
 from .tools.hf_tools import clear_hf_tmp
@@ -24,6 +24,7 @@ FORCE_STOP_WAIT_S = 300.0     # the kernel's force-stop cleanup kills sandboxes 
 
 def main(argv: list[str] | None = None) -> int:
     os.environ.update(cache_env())
+    raise_process_limit()
     parser = argparse.ArgumentParser(prog="ar")
     sub = parser.add_subparsers(dest="command", required=True)
     status = sub.add_parser("status", help="show nodes of a run")

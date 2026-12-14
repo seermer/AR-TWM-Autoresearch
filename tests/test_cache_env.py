@@ -2,6 +2,8 @@
 cache variables pointing at AutoResearcher/.cache unless AR_CACHE_DIR relocates it."""
 import json
 import os
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -12,7 +14,7 @@ from ar_kernel.subproc import cache_dir, cache_env, run_in_env
 
 VARS = ("HF_HOME", "XDG_CACHE_HOME", "TORCH_HOME", "TRITON_CACHE_DIR", "TORCHINDUCTOR_CACHE_DIR",
         "VLLM_CACHE_ROOT", "CUDA_CACHE_PATH", "PIP_CACHE_DIR", "UV_CACHE_DIR", "VLLM_CONFIG_ROOT",
-        "FLASHINFER_WORKSPACE_BASE", "CUPY_CACHE_DIR", "MPLCONFIGDIR", "TMPDIR")
+        "FLASHINFER_WORKSPACE_BASE", "CUPY_CACHE_DIR", "MPLCONFIGDIR", "TILELANG_CACHE_DIR", "TMPDIR")
 
 
 def test_default_cache_dir_is_inside_the_repo(monkeypatch):
@@ -74,3 +76,9 @@ def test_free_port_is_bindable():
     with socket.socket() as s:
         s.bind(("127.0.0.1", port))
     assert 1024 <= port <= 65535
+
+
+def test_the_process_limit_is_raised_to_the_hard_limit():
+    code = ("import resource as r; from ar_kernel.subproc import raise_process_limit; hard = r.getrlimit(r.RLIMIT_NPROC)[1]; "
+            "r.setrlimit(r.RLIMIT_NPROC, (4096, hard)); raise_process_limit(); assert r.getrlimit(r.RLIMIT_NPROC) == (hard, hard)")
+    subprocess.run([sys.executable, "-c", code], check=True)

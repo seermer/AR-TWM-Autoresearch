@@ -1,7 +1,7 @@
 """Download the weights and data a run needs, for the machine its config describes.
 
     python scripts/download_weights.py                            # 4 x 24 GB (configs/kernel.yaml)
-    python scripts/download_weights.py --config configs/h100.yaml # 8 x H100: Qwen3.8-Flash-Next instead of Qwen4-35B-A3B
+    python scripts/download_weights.py --config configs/h100.yaml # 8 x H100
     python scripts/download_weights.py --check [--config ...]     # list what is missing; exit 1 if anything is
 
 Run from AutoResearcher/ in the autoresearcher env, logged in with `hf auth login`. Generators that are

@@ -12,7 +12,7 @@ spec.loader.exec_module(dw)
 def test_each_config_downloads_its_own_captioner_and_skips_switched_off_generators():
     names = lambda cfg: {e["name"]: e["repo"] for e in dw.entries(cfg)}
     base, h100 = names(KernelConfig.load()), names(KernelConfig.load(overlays=[REPO / "configs" / "h100.yaml"]))
-    assert base["captioner"] == "Qwen/Qwen4-35B-A3B" and h100["captioner"] == "Qwen/Qwen3.8-Flash-Next"
+    assert base["captioner"] == "Qwen/Qwen4-35B-A3B" and h100["captioner"] == "Qwen/Qwen4-35B-A3B"
     assert "wan2.2" not in base and "ltx-2.5" in base
 
 
