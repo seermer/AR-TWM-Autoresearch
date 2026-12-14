@@ -100,7 +100,7 @@ captioner:                       # caption_videos GPU job: a local vLLM server, 
   speculative_config: null       # e.g. {method: mtp, num_speculative_tokens: 3}; off by default
   media_io_kwargs: {video: {num_frames: 64, fps: 2}}   # vLLM's Qwen3-VL loader ignores num_frames: it samples
                                  # 2 frames/s (4..768) and resizes frames to the model's video pixel budget
-  clip_timeout_s: 300
+  clip_timeout_s: 1800
   memory_release_timeout_s: 120  # after the server stops, wait up to this long for GPU memory to free
   # More `vllm serve` flags. The encoder cache must cover a full sampled video (at most 12288 tokens).
   # The model is trained for an NVFP4 KV cache.
@@ -109,13 +109,13 @@ captioner:                       # caption_videos GPU job: a local vLLM server, 
 locate_events:                   # locate_events GPU job: the captioner's model, served for images
   reasoning_effort: high         # sent with each request (low / high / xhigh)
   frame_width: 960               # pixels of one frame, the image of one request
-  request_timeout_s: 300         # one frame
+  request_timeout_s: 1800        # one frame
 batched_ask:                     # batched_ask GPU job: the captioner's model, asked stand-alone questions with images
   max_queries: 1200              # per job
   max_images_per_query: 8
   max_image_side: 1024           # px; larger images are downscaled before they are sent
   reasoning_effort: high         # sent with each request (low / high / xhigh)
-  request_timeout_s: 300         # one query
+  request_timeout_s: 1800        # one query
 gateway:
   model_allowlist: []            # OPENAI_MODEL from the environment is always allowed too
   upstream_timeout_s: 600
