@@ -28,7 +28,8 @@ SKIP_DIRS = ("cache", "tmp", "hf_tmp", "sockets", "control/pgids", "staging", "v
 ATTEMPT_DIRS = tuple(f"nodes/*/attempts/*/{d}" for d in ("workspace", "agent", "code", "context"))
 # archive.db goes up as a consistent copy, never the live file and its WAL.
 SKIP_FILES = ("archive.db", "archive.db-wal", "archive.db-shm", "control/loop.pid", "control/hf_upload.json",
-              "control/hf_fetch.json")
+              "control/hf_fetch.json", "telemetry/payloads/*.tmp", "telemetry/files/*.tmp")
+LOGS = "telemetry/records/*.jsonl"      # append-only; a record is written after its payload
 MANIFEST = ".hf_manifest.json"          # every file of the folder at that upload
 PART_BYTES = 10 * 2**30                 # well under Hugging Face's per-file limit
 
@@ -90,7 +91,11 @@ class HfUpload:
                                                                          exist_ok=True),   # a retry reuses it
           lambda r: {"url": str(r)})
         stale = _tars(self.api, repo)                   # a retry after a commit that landed unnoticed replaces it
-        files = run_files(self.run_dir, state.get("mounted", []))
+        # Logs go up as they were before the walk, so every record sent has its payload in the walk.
+        logs = {p.relative_to(self.run_dir).as_posix(): [_whole_lines(p, st.st_size), st.st_mtime_ns]
+                for p in self.run_dir.glob(LOGS) for st in [p.stat()]}
+        files = {rel: logs.get(rel, stamp) for rel, stamp in run_files(self.run_dir, state.get("mounted", [])).items()
+                 if rel in logs or not _matches(rel, [LOGS])}
         changed = [rel for rel, stamp in files.items() if state["files"].get(rel) != stamp]
         parts, filled = [[]], 0
         for rel in changed:
@@ -112,7 +117,13 @@ class HfUpload:
                 tar = Path(tmp) / f"{i:04d}.tar"
                 with tarfile.open(tar, "w") as out:
                     for rel in part:
-                        out.add(self.run_dir / rel, arcname=rel, recursive=False)
+                        if rel in logs:                 # only the lines it held before the walk
+                            info = out.gettarinfo(self.run_dir / rel, arcname=rel)
+                            info.size = logs[rel][0]
+                            with (self.run_dir / rel).open("rb") as f:
+                                out.addfile(info, f)
+                        else:
+                            out.add(self.run_dir / rel, arcname=rel, recursive=False)
                     if i == len(parts) - 1:             # extracted last
                         out.add(db, arcname="archive.db")
                         out.add(Path(tmp) / MANIFEST, arcname=MANIFEST)
@@ -158,6 +169,19 @@ def run_uploads(api, run: str) -> dict[int, str]:
     user = api.whoami()["name"]
     name = re.compile(re.escape(f"{user}/{run}-") + r"(\d{5})")
     return {int(m[1]): d.id for d in api.list_datasets(author=user, search=f"{run}-") if (m := name.fullmatch(d.id))}
+
+
+def _whole_lines(path: Path, size: int) -> int:
+    """Bytes of `path` up to its last newline within the first `size` bytes."""
+    with path.open("rb") as f:
+        end = size
+        while end > 0:
+            start = max(0, end - 2**16)
+            f.seek(start)
+            if (i := f.read(end - start).rfind(b"\n")) >= 0:
+                return start + i + 1
+            end = start
+    return 0
 
 
 def _hashes(path: Path) -> dict[str, str]:

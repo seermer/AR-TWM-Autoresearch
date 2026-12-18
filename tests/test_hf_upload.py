@@ -115,6 +115,38 @@ def test_fetch_rebuilds_the_folder_and_drops_what_the_run_removed(tmp_path):
         fetch(run, "tok", api=hub, download=hub.download)
 
 
+def test_records_written_during_an_upload_go_up_with_the_next_one(tmp_path, monkeypatch):
+    run, hub = _run(tmp_path), FakeHub()
+    log, new_log = run / "telemetry/records/w-0001.jsonl", run / "telemetry/records/w-0002.jsonl"
+    log.parent.mkdir(parents=True)
+    log.write_text("a\nhal")
+    for rel in ("telemetry/payloads/p.json.zst.1.tmp", "telemetry/files/2.tmp"):
+        (run / rel).parent.mkdir(parents=True, exist_ok=True)
+        (run / rel).write_text("partial")
+    walk = hf_upload.run_files
+
+    def telemetry_during_the_walk(*args, **kwargs):
+        with log.open("a") as f:
+            f.write("f\nb\n")
+        new_log.write_text("c\n")
+        return walk(*args, **kwargs)
+
+    monkeypatch.setattr(hf_upload, "run_files", telemetry_during_the_walk)
+    up = HfUpload(run, "tok", api=hub)
+    up("root", "eval", 0)
+    tar = tarfile.open(fileobj=io.BytesIO(hub.repos["me/myrun-00001"]["0000.tar"]))
+    assert tar.extractfile("telemetry/records/w-0001.jsonl").read() == b"a\n"
+    assert not {"telemetry/records/w-0002.jsonl", "telemetry/payloads/p.json.zst.1.tmp",
+                "telemetry/files/2.tmp"} & set(tar.getnames())
+    assert "telemetry/records/w-0002.jsonl" not in json.loads(tar.extractfile(".hf_manifest.json").read())
+    monkeypatch.setattr(hf_upload, "run_files", walk)
+    up("n1", "edit_self", 1)
+    there = tmp_path / "elsewhere" / "myrun"
+    fetch(there, "tok", api=hub, download=hub.download)
+    assert (there / "telemetry/records/w-0001.jsonl").read_text() == "a\nhalf\nb\n"
+    assert (there / "telemetry/records/w-0002.jsonl").read_text() == "c\n"
+
+
 def test_a_large_upload_is_split_into_parts_of_one_commit(tmp_path, monkeypatch):
     run, hub = _run(tmp_path), FakeHub()
     monkeypatch.setattr(hf_upload, "PART_BYTES", 40)
