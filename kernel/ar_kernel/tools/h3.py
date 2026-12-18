@@ -63,7 +63,7 @@ CAMERA = {
     },
 }
 # The game-camera form: items with a first frame whose turns are all first person and only move or stop.
-GAME_STYLE = "First-person video game footage, photorealistic, with no on-screen HUD."
+GAME_STYLE = "First-person video game footage, with no on-screen HUD."
 GAME_VIEW = ("The camera is the player's eyes at standing eye height with the horizon level; whenever it moves, it "
              "moves like a game camera driven by keys, in straight lines at a constant speed.")
 GAME_SHOT = "The whole video is one continuous shot."

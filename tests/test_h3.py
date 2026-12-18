@@ -107,7 +107,7 @@ def test_a_first_person_item_with_a_first_frame_that_only_moves_or_stops_gets_th
     p = build_prompt({"scene_prompt": SCENE, "character_prompt": "A courier in a yellow raincoat", "image": "x.png",
                       "turns": turns}, [0, 61, 122, 182])
     assert p.split("\n\n")[1] == (
-        "integrated_multimodal_description: [Shot 1] First-person video game footage, photorealistic, with no "
+        "integrated_multimodal_description: [Shot 1] First-person video game footage, with no "
         "on-screen HUD. Live-action, a cobblestone street at dusk. A courier in a yellow raincoat. The camera is the "
         "player's eyes at standing eye height with the horizon level; whenever it moves, it moves like a game camera "
         "driven by keys, in straight lines at a constant speed. The whole video is one continuous shot. "
