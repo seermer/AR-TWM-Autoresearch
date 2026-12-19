@@ -9,7 +9,7 @@ Every step ends with a check; do not continue if it fails.
 |---|---|
 | OS | Linux x86_64 |
 | GPUs | 4 NVIDIA cards of one model, at least 24 GB each: RTX 4090, A100 or H100 (tested: RTX 4090), all idle. A run takes the first `gpus.num_gpus` idle cards (`configs/kernel.yaml`: 4, a multiple of 4). Or 8 H100 80 GB cards with `configs/h100.yaml` (every step below names it where it applies) |
-| Driver | `nvidia-smi` shows `CUDA Version: 13.2` or higher |
+| Driver | `nvidia-smi` shows `CUDA Version: 13.0` or higher |
 | RAM | 144 GB minimum, 256 GB recommended; 8 x H100: 768 GB, and 128 GB of `/dev/shm` |
 | Disk | 950 GB free on one disk (downloads about 690 GB); 8 x H100: 1.3 TB (downloads about 690 GB) |
 | Software | `conda` (Miniforge), `git`, unprivileged user namespaces allowed (agents run in bwrap sandboxes; `ffmpeg` and `bwrap` come with the envs), and `curl`, `wget`, `unzip`, `gcc` (the sandboxes use them from the host) |
@@ -321,7 +321,7 @@ Do not delete files under `runs/$RUN` by hand.
 | `ar doctor` reports missing weights or a broken link | Re-run the download command for that folder (step 4). |
 | Evaluation fails with a missing text embedding | Redo step 5. |
 | Env build stops with `unsupported or mixed GPUs` | Only one kind of RTX 4090, A100 or H100 per machine is supported. |
-| `ar doctor --gpu` says torch is built for a newer CUDA than the driver supports | Update the NVIDIA driver (step 0). |
+| `ar doctor --gpu` says torch is built for a CUDA version newer than the driver supports | Update the NVIDIA driver (step 0). |
 | `ar doctor --gpu` reports `no kernel image` for an env | It was built on another kind of card: delete `.envs/<name>` and run `scripts/setup_envs.sh <name>`. |
 | `ar doctor --gpu --config configs/h100.yaml` fails `gpu.gen-lightx2v` with `'NoneType' object is not callable` | The env has no FlashAttention 3 (built before it was added): delete `.envs/gen-lightx2v` and run `scripts/setup_envs.sh gen-lightx2v`. |
 | Disk fills up | Alerts start below 50 GB free. Free space, then `--resume`. |

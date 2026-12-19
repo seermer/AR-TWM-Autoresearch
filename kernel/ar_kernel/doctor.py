@@ -329,7 +329,7 @@ def gpu_checks(cfg: KernelConfig) -> list[Finding]:
         built = torch_cuda(envs[name])
         if built is None:
             return Finding("fail", f"gpu.{name}", "no CUDA build of torch in the env")
-        if built > driver:
+        if built[0] > driver[0]:     # a driver runs every minor version of its CUDA major version
             return Finding("fail", f"gpu.{name}", "torch is built for CUDA %d.%d, newer than the driver supports "
                                                   "(%d.%d): update the driver" % (*built, *driver))
         r = _probe(envs[name], gpu, GPU_PROBES[name] + ([h3_attn_probe(cfg)] if name == "gen-lightx2v" else []))

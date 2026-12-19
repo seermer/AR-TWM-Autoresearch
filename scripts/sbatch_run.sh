@@ -21,7 +21,7 @@
 # figures, its memory cgroup counters and this log go into runs/$RUN/slurm-<job>.log and the run folder is
 # uploaded (`ar upload`).
 # It is never requeued: resubmit the same RUN to resume it.
-# Host for 8 GPUs: >= 128 GB /dev/shm, an NVIDIA driver supporting CUDA >= 13.2, and 1.3 TB disk for the
+# Host for 8 GPUs: >= 128 GB /dev/shm, an NVIDIA driver supporting CUDA >= 13.0, and 1.3 TB disk for the
 # whole tree (weights, envs, caches, runs).
 set -euo pipefail
 [ -f configs/kernel.yaml ] || { echo "submit from AutoResearcher/ (cwd is $PWD)" >&2; exit 1; }

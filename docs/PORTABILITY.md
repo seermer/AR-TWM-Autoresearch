@@ -94,7 +94,7 @@ No system CUDA toolkit is needed: `wbench-main` and `gen-lightx2v` compile with 
 the detected card only (`TORCH_CUDA_ARCH_LIST` from `nvidia-smi`): RTX 4090 (8.9), A100 (8.0) or H100 (9.0), one kind per machine;
 the script stops on anything else. MegaSAM's fixed arch list is deleted from the copy so that setting applies. An env built
 on one kind of card does not run on another: rebuild it. `ar doctor --gpu` checks the card, the driver against each env's torch
-CUDA version, and runs a small op of every compiled or driver-dependent package in each built env.
+CUDA major version, and runs a small op of every compiled or driver-dependent package in each built env.
 
 **Verified 2026-09-28:** all nine rebuilt in a fresh clone of the three repos with an empty package cache; each env's
 `pip freeze` is identical to the working env's (`gen-wan22` differs only in how flash-attn and eva-decord are spelled).
@@ -116,7 +116,7 @@ of Wan and LTX set `PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True` (the 24 GB
 
 1. **Create the conda environments in `.envs/`** with `scripts/setup_envs.sh` (see
    "Environments" above). Never use `base` or the system Python. `ar doctor` lists any env that is missing or lives outside `.envs/`.
-2. **System tools on PATH:** `conda`, `git`. An NVIDIA driver supporting CUDA 13.2; no CUDA toolkit. `ffmpeg` and `ffprobe` come with
+2. **System tools on PATH:** `conda`, `git`. An NVIDIA driver supporting CUDA 13.0 or higher; no CUDA toolkit. `ffmpeg` and `ffprobe` come with
    the `autoresearcher` and `agent` envs, `bwrap` with `.envs/bwrap`.
 3. **Weights are not in git.** `scripts/download_weights.py [--config ...]` downloads them; or copy:
    `WorldModel/weights/` (LTX-2.3 transformer, `alaya-world-ar`, VAE, Gemma),

@@ -246,14 +246,14 @@ def test_gpu_checks_fail_on_mixed_or_unsupported_cards(monkeypatch):
         assert (found.level, found.check) == ("fail", "gpu.host")
 
 
-def test_gpu_checks_fail_an_env_built_for_a_newer_cuda_than_the_driver(tmp_path, monkeypatch):
+def test_gpu_checks_fail_an_env_built_for_a_newer_cuda_major_version_than_the_driver(tmp_path, monkeypatch):
     from ar_kernel import doctor
     cfg = KernelConfig.load(_tree(tmp_path) / "configs" / "kernel.yaml")
     _torch_env(cfg.repo_root, "vllm", "13.2")
     _torch_env(cfg.repo_root, "alayaworld", "12.8")
     _torch_env(cfg.repo_root, "agent", "12.4")
     monkeypatch.setattr(doctor, "smi", lambda args: "NVIDIA H100 80GB HBM3, 9.0\n" * 4)
-    monkeypatch.setattr(doctor, "driver_cuda", lambda: (12, 8))
+    monkeypatch.setattr(doctor, "driver_cuda", lambda: (12, 6))
     monkeypatch.setattr(doctor, "choose_gpus", lambda cfg, env: [2, 3, 4, 5])
     probed = []
 
