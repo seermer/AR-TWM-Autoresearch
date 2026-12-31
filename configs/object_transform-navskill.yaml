@@ -1,0 +1,13 @@
+# `ar run --config configs/object_transform-navskill.yaml`: score the object_transform-navskill skill benchmark instead of the default cases.
+# Only the keys that differ from kernel.yaml.
+eval:
+  data: ../WBench/data_object_transform-navskill
+  data_repo: seermer/SkillWBench-ObjectTransform-NavSkill     # HF dataset scripts/download_weights.py fetches `data` from
+  cases: configs/object_transform_cases.txt
+  proxy_size: 60
+  score_weights:
+    event_edit_adherence: 16     # the skill: half the score, the 16 other metrics the cases list the rest
+  target_skill:
+    name: an object transform
+    sentence: the object the text names turns into what the text says
+    description: when a turn's text says an object turns into something, that object changes during that turn into the color, the material, or the other object the text names, while the rest of the scene stays the same. The object can stand in the scene, be held in a hand, or be worn or carried by the subject. This can happen in any turn, including the first and the last, and in one or several turns of a video, each time for a different object
